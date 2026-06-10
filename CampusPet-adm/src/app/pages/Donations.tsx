@@ -1,251 +1,416 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { GlassCard } from "../components/GlassCard";
-import { Shield, DollarSign, TrendingUp, AlertTriangle, CheckCircle, XCircle } from "lucide-react";
+import { DollarSign, Download, Eye, Plus, Search, Users, CheckCircle2, X, Loader2, Calendar, Tag, FileCheck2, ChevronDown, CreditCard, Banknote, Hand, Cpu } from "lucide-react";
 import { motion } from "motion/react";
+import { collection, getDocs, addDoc } from "firebase/firestore";
+import { db, auth } from "../../lib/firebase";
+import jsPDF from "jspdf";
+import autoTable from "jspdf-autotable";
 
+// --- INTERFACES ---
 interface Donation {
-  id: number;
+  id: string;
   donor: string;
-  amount: number;
-  method: string;
+  value: number;
+  destination: string;
   date: string;
-  status: "confirmada" | "pendente" | "estornada";
+  status: string;
+  method: string;
+  source: string; 
+  createdBy?: string; // <-- Campo de auditoria
 }
 
-const donations: Donation[] = [
-  { id: 1, donor: "Ana ***", amount: 150, method: "PIX", date: "22/04/2026", status: "confirmada" },
-  { id: 2, donor: "Carlos ***", amount: 200, method: "Dinheiro", date: "21/04/2026", status: "confirmada" },
-  { id: 3, donor: "Doador Anônimo", amount: 50, method: "PIX", date: "20/04/2026", status: "pendente" },
-  { id: 4, donor: "Maria ***", amount: 300, method: "PIX", date: "19/04/2026", status: "confirmada" },
-  { id: 5, donor: "Pedro ***", amount: 100, method: "Ração (20kg)", date: "18/04/2026", status: "confirmada" },
-  { id: 6, donor: "Julia ***", amount: 250, method: "PIX", date: "17/04/2026", status: "estornada" },
-];
-
-const summary = {
-  total: donations.filter((d) => d.status === "confirmada").reduce((sum, d) => sum + d.amount, 0),
-  pending: donations.filter((d) => d.status === "pendente").reduce((sum, d) => sum + d.amount, 0),
-  refunded: donations.filter((d) => d.status === "estornada").reduce((sum, d) => sum + d.amount, 0),
-};
-
 export function Donations() {
-  const [filteredDonations] = useState(donations);
-  const [showRefundModal, setShowRefundModal] = useState(false);
-  const [selectedDonation, setSelectedDonation] = useState<number | null>(null);
-  const [refundReason, setRefundReason] = useState("");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [donations, setDonations] = useState<Donation[]>([]);
+  const [loading, setLoading] = useState(true);
+  
+  const [selectedDonation, setSelectedDonation] = useState<Donation | null>(null);
+  const [isDonationModalOpen, setIsDonationModalOpen] = useState(false);
+  const [isExporting, setIsExporting] = useState(false);
+  const [feedbackModal, setFeedbackModal] = useState<{title: string, message: string} | null>(null);
 
-  const handleConfirm = (id: number) => {
-    console.log("Confirmar doação:", id);
-  };
+  const [newDonation, setNewDonation] = useState({
+    donor: "",
+    value: "",
+    destination: "Uso Geral / Livre",
+    date: new Date().toISOString().split('T')[0],
+    method: "Dinheiro (Espécie)"
+  });
 
-  const handleRefundClick = (id: number) => {
-    setSelectedDonation(id);
-    setShowRefundModal(true);
-  };
-
-  const handleRefundConfirm = () => {
-    if (refundReason.length >= 10 && selectedDonation) {
-      console.log("Estornar doação:", selectedDonation, refundReason);
-      setShowRefundModal(false);
-      setRefundReason("");
-      setSelectedDonation(null);
+  const fetchDonations = async () => {
+    setLoading(true);
+    try {
+      const snap = await getDocs(collection(db, 'doacoes'));
+      const loaded = snap.docs.map(doc => ({ id: doc.id, ...doc.data() })) as Donation[];
+      loaded.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+      setDonations(loaded);
+    } catch (error) {
+      console.error("Erro ao buscar doações:", error);
+    } finally {
+      setLoading(false);
     }
   };
 
+  useEffect(() => {
+    fetchDonations();
+  }, []);
+
+  const handleValueChange = (text: string) => {
+    const validatedText = text.replace(/[^0-9.]/g, '').replace(/(\..*?)\..*/g, '$1');
+    setNewDonation({...newDonation, value: validatedText});
+  };
+
+  const handleSaveDonation = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newDonation.value || Number(newDonation.value) <= 0) return;
+
+    // Captura quem está logado para auditoria
+    const gestorLogado = auth.currentUser?.email || "Sistema";
+
+    try {
+      await addDoc(collection(db, 'doacoes'), {
+        donor: newDonation.donor.trim() || "Anónimo",
+        value: Number(newDonation.value),
+        destination: newDonation.destination,
+        date: newDonation.date,
+        status: "Confirmado",
+        method: newDonation.method,
+        source: "Manual",
+        createdBy: gestorLogado // Injeta quem registou a doação
+      });
+
+      setIsDonationModalOpen(false);
+      setNewDonation({
+        donor: "", value: "", destination: "Uso Geral / Livre",
+        date: new Date().toISOString().split('T')[0], method: "Dinheiro (Espécie)"
+      });
+      
+      fetchDonations();
+
+      setFeedbackModal({
+        title: "Doação Registada",
+        message: "A contribuição foi armazenada com sucesso no sistema e incluída no livro de caixa."
+      });
+    } catch (error) {
+      console.error("Erro ao registrar doação:", error);
+    }
+  };
+
+  const handleExportPDF = () => {
+    setIsExporting(true);
+    setTimeout(() => {
+      const doc = new jsPDF();
+      doc.setFillColor(2, 6, 23); 
+      doc.rect(0, 0, 210, 297, 'F');
+      doc.setTextColor(255, 255, 255);
+      doc.setFontSize(22);
+      doc.text("Balanço de Doações Recebidas", 14, 20);
+      doc.setFontSize(10);
+      doc.setTextColor(148, 163, 184); 
+      doc.text("Projeto Campus Pet - Gerado em " + new Date().toLocaleDateString('pt-BR'), 14, 28);
+
+      const tableData = filteredDonations.map(d => [
+        d.donor, 
+        `R$ ${d.value.toFixed(2).replace('.', ',')}`, 
+        d.destination, 
+        d.method,
+        d.date.split('-').reverse().join('/'),
+        d.createdBy || 'Sistema'
+      ]);
+
+      autoTable(doc, {
+        startY: 35,
+        head: [['Doador', 'Valor', 'Destinação', 'Método', 'Data', 'Registado Por']],
+        body: tableData,
+        theme: 'grid',
+        headStyles: { fillColor: [37, 99, 235], textColor: [255, 255, 255], fontStyle: 'bold' }, 
+        bodyStyles: { fillColor: [30, 41, 59], textColor: [248, 250, 252], lineColor: [51, 65, 85] }, 
+        alternateRowStyles: { fillColor: [15, 23, 42] }, 
+      });
+
+      doc.save("Relatorio_Doacoes_CampusPet.pdf");
+      setIsExporting(false);
+    }, 800);
+  };
+
+  const filteredDonations = donations.filter(d => 
+    (d.donor || "").toLowerCase().includes(searchQuery.toLowerCase()) ||
+    (d.destination || "").toLowerCase().includes(searchQuery.toLowerCase())
+  );
+
   return (
-    <div className="space-y-6">
-      <div className="flex items-start justify-between">
+    <div className="space-y-6 animate-in fade-in duration-300">
+      
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
-          <h1 className="text-3xl font-bold text-white mb-2">Doações</h1>
-          <p className="text-slate-400">Gestão financeira de doações recebidas</p>
+          <h1 className="text-3xl font-bold text-white mb-2">Doações Recebidas</h1>
+          <p className="text-slate-400">Gerencie e registre as entradas financeiras e auxílios do projeto.</p>
         </div>
-        <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-blue-500/10 border border-blue-500/20">
-          <Shield className="w-4 h-4 text-blue-400" />
-          <span className="text-xs font-medium text-blue-400">LGPD Protegido</span>
+        <div className="flex gap-3">
+          <button onClick={handleExportPDF} disabled={isExporting} className="px-5 py-2.5 bg-slate-800 hover:bg-slate-700 text-white font-bold rounded-xl flex items-center gap-2 transition-all border border-white/5 disabled:opacity-50">
+            {isExporting ? <Loader2 className="w-5 h-5 animate-spin" /> : <Download className="w-5 h-5" />}
+            Exportar PDF
+          </button>
+          <button onClick={() => setIsDonationModalOpen(true)} className="px-5 py-2.5 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-xl flex items-center gap-2 transition-all shadow-lg shadow-blue-600/20 active:scale-95">
+            <Plus className="w-5 h-5" /> Registrar Doação
+          </button>
         </div>
       </div>
 
-      {/* Summary Cards */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-        <GlassCard hover delay={0.1}>
+        <GlassCard>
           <div className="p-6">
             <div className="flex items-start justify-between mb-4">
-              <div className="p-3 rounded-lg bg-emerald-500/10">
-                <TrendingUp className="w-6 h-6 text-emerald-400" />
+              <div className="w-12 h-12 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 flex items-center justify-center">
+                <DollarSign className="w-6 h-6" />
               </div>
             </div>
-            <h3 className="text-2xl font-bold text-white mb-1">R$ {summary.total.toFixed(2)}</h3>
-            <p className="text-sm text-slate-400">Total Recebido</p>
+            <p className="text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1">Fundo Total Caixa</p>
+            <h3 className="text-3xl font-black text-white">
+              {loading ? "..." : `R$ ${donations.reduce((sum, d) => sum + d.value, 0).toFixed(2).replace('.', ',')}`}
+            </h3>
+          </div>
+        </GlassCard>
+        
+        <GlassCard>
+          <div className="p-6">
+            <div className="flex items-start justify-between mb-4">
+              <div className="w-12 h-12 rounded-xl bg-blue-500/10 border border-blue-500/20 text-blue-400 flex items-center justify-center">
+                <Users className="w-6 h-6" />
+              </div>
+            </div>
+            <p className="text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1">Registros de Apoio</p>
+            <h3 className="text-3xl font-black text-white">{loading ? "..." : `${donations.length} depósitos`}</h3>
           </div>
         </GlassCard>
 
-        <GlassCard hover delay={0.2}>
+        <GlassCard>
           <div className="p-6">
             <div className="flex items-start justify-between mb-4">
-              <div className="p-3 rounded-lg bg-amber-500/10">
-                <AlertTriangle className="w-6 h-6 text-amber-400" />
+              <div className="w-12 h-12 rounded-xl bg-purple-500/10 border border-purple-500/20 text-purple-400 flex items-center justify-center">
+                <Hand className="w-6 h-6" />
               </div>
             </div>
-            <h3 className="text-2xl font-bold text-white mb-1">R$ {summary.pending.toFixed(2)}</h3>
-            <p className="text-sm text-slate-400">Total Pendente</p>
-          </div>
-        </GlassCard>
-
-        <GlassCard hover delay={0.3}>
-          <div className="p-6">
-            <div className="flex items-start justify-between mb-4">
-              <div className="p-3 rounded-lg bg-rose-500/10">
-                <XCircle className="w-6 h-6 text-rose-400" />
-              </div>
-            </div>
-            <h3 className="text-2xl font-bold text-white mb-1">R$ {summary.refunded.toFixed(2)}</h3>
-            <p className="text-sm text-slate-400">Estornos</p>
+            <p className="text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1">Doações em Espécie</p>
+            <h3 className="text-3xl font-black text-white">
+              R$ {loading ? "..." : donations.filter(d => d.method?.includes("Espécie")).reduce((sum, d) => sum + d.value, 0).toFixed(2).replace('.', ',')}
+            </h3>
           </div>
         </GlassCard>
       </div>
 
-      {/* Filters */}
       <GlassCard>
-        <div className="p-4">
-          <div className="flex flex-col md:flex-row gap-4">
-            <div className="flex-1">
-              <input
-                type="date"
-                className="w-full px-4 py-2 bg-slate-800/50 border border-white/10 rounded-lg text-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500"
-              />
-            </div>
-            <select className="px-4 py-2 bg-slate-800/50 border border-white/10 rounded-lg text-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500">
-              <option value="">Todos métodos</option>
-              <option value="pix">PIX</option>
-              <option value="dinheiro">Dinheiro</option>
-              <option value="racao">Ração</option>
-              <option value="outro">Outro</option>
-            </select>
-            <select className="px-4 py-2 bg-slate-800/50 border border-white/10 rounded-lg text-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500">
-              <option value="">Todos status</option>
-              <option value="confirmada">Confirmada</option>
-              <option value="pendente">Pendente</option>
-              <option value="estornada">Estornada</option>
-            </select>
+        <div className="p-5 border-b border-white/5 flex flex-col sm:flex-row items-center gap-4 justify-between">
+          <h2 className="text-xl font-bold text-white">Histórico de Recebimentos</h2>
+          <div className="relative w-full sm:w-80">
+            <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+            <input type="text" placeholder="Buscar doador ou destinação..." value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} className="w-full pl-11 pr-4 py-2.5 bg-slate-900/50 border border-white/10 rounded-xl text-white text-sm font-medium focus:outline-none focus:border-blue-500 transition-colors" />
           </div>
         </div>
+        
+        {loading ? (
+          <div className="flex flex-col items-center justify-center py-20">
+            <Loader2 className="w-10 h-10 animate-spin text-blue-500 mb-4" />
+            <p className="text-slate-400 font-medium">A carregar livro de caixa...</p>
+          </div>
+        ) : (
+          <div className="overflow-x-auto scrollbar-thin scrollbar-thumb-slate-700 scrollbar-track-transparent">
+            <table className="w-full min-w-[900px]">
+              <thead>
+                <tr className="bg-slate-900/50 border-b border-white/5">
+                  <th className="px-6 py-4 text-left text-[10px] font-black text-slate-500 uppercase tracking-widest">Doador</th>
+                  <th className="px-6 py-4 text-left text-[10px] font-black text-slate-500 uppercase tracking-widest">Valor</th>
+                  <th className="px-6 py-4 text-left text-[10px] font-black text-slate-500 uppercase tracking-widest">Destinação</th>
+                  <th className="px-6 py-4 text-left text-[10px] font-black text-slate-500 uppercase tracking-widest">Método</th>
+                  <th className="px-6 py-4 text-left text-[10px] font-black text-slate-500 uppercase tracking-widest">Data</th>
+                  <th className="px-6 py-4 text-left text-[10px] font-black text-slate-500 uppercase tracking-widest">Origem</th>
+                  <th className="px-6 py-4 text-left text-[10px] font-black text-slate-500 uppercase tracking-widest">Registado Por</th>
+                  <th className="px-6 py-4 text-right text-[10px] font-black text-slate-500 uppercase tracking-widest">Ações</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredDonations.map((donation) => (
+                  <tr key={donation.id} className="border-b border-white/5 hover:bg-white/5 transition-colors">
+                    <td className="px-6 py-4">
+                      <div className="flex items-center gap-3">
+                        <div className="w-8 h-8 rounded-full bg-slate-800 border border-white/5 flex items-center justify-center text-slate-400">
+                          <UserIcon className="w-4 h-4" />
+                        </div>
+                        <span className="font-bold text-white">{donation.donor}</span>
+                      </div>
+                    </td>
+                    <td className="px-6 py-4">
+                      <span className="font-black text-emerald-400">R$ {donation.value.toFixed(2).replace('.', ',')}</span>
+                    </td>
+                    <td className="px-6 py-4 text-sm font-bold text-slate-400">{donation.destination}</td>
+                    <td className="px-6 py-4 text-xs font-bold text-blue-400">{donation.method}</td>
+                    <td className="px-6 py-4 text-sm font-medium text-slate-500">{donation.date.split('-').reverse().join('/')}</td>
+                    
+                    <td className="px-6 py-4">
+                      {donation.source === "Manual" ? (
+                        <div className="flex items-center gap-1.5 text-xs font-bold text-slate-400 bg-slate-800 border border-white/5 px-2.5 py-1 rounded-md w-fit">
+                          <Hand className="w-3.5 h-3.5" /> Lançamento Manual
+                        </div>
+                      ) : (
+                        <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-2.5 py-1 rounded-md w-fit">
+                          <Cpu className="w-3.5 h-3.5" /> Open Finance
+                        </div>
+                      )}
+                    </td>
+
+                    <td className="px-6 py-4 text-xs text-slate-500 font-mono truncate max-w-[120px]" title={donation.createdBy}>
+                      {donation.createdBy || "Sistema"}
+                    </td>
+
+                    <td className="px-6 py-4">
+                      <div className="flex items-center justify-end gap-2">
+                        <button onClick={() => setSelectedDonation(donation)} className="p-2.5 bg-slate-800 hover:bg-blue-600 border border-white/5 hover:border-blue-500 rounded-lg text-slate-400 hover:text-white transition-colors">
+                          <Eye className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </GlassCard>
 
-      {/* Donations Table */}
-      <GlassCard delay={0.4}>
-        <div className="overflow-x-auto">
-          <table className="w-full">
-            <thead>
-              <tr className="border-b border-white/10">
-                <th className="px-6 py-4 text-left text-xs font-semibold text-slate-400 uppercase tracking-wider">Doador</th>
-                <th className="px-6 py-4 text-left text-xs font-semibold text-slate-400 uppercase tracking-wider">Valor</th>
-                <th className="px-6 py-4 text-left text-xs font-semibold text-slate-400 uppercase tracking-wider">Método</th>
-                <th className="px-6 py-4 text-left text-xs font-semibold text-slate-400 uppercase tracking-wider">Data</th>
-                <th className="px-6 py-4 text-left text-xs font-semibold text-slate-400 uppercase tracking-wider">Status</th>
-                <th className="px-6 py-4 text-right text-xs font-semibold text-slate-400 uppercase tracking-wider">Ações</th>
-              </tr>
-            </thead>
-            <tbody>
-              {filteredDonations.map((donation, index) => (
-                <motion.tr
-                  key={donation.id}
-                  initial={{ opacity: 0, y: 10 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ delay: 0.5 + index * 0.05 }}
-                  className="border-b border-white/5 hover:bg-white/5 transition-colors"
-                >
-                  <td className="px-6 py-4">
-                    <div className="flex items-center gap-2">
-                      <Shield className="w-4 h-4 text-blue-400" />
-                      <span className="text-sm text-white">{donation.donor}</span>
-                    </div>
-                  </td>
-                  <td className="px-6 py-4 text-sm text-white font-medium">
-                    {donation.method.includes("kg") ? donation.method : `R$ ${donation.amount.toFixed(2)}`}
-                  </td>
-                  <td className="px-6 py-4 text-sm text-slate-300">{donation.method.replace(/\s*\(.*?\)\s*/g, '')}</td>
-                  <td className="px-6 py-4 text-sm text-slate-300">{donation.date}</td>
-                  <td className="px-6 py-4">
-                    <span
-                      className={`px-3 py-1 rounded-full text-xs font-medium ${
-                        donation.status === "confirmada"
-                          ? "bg-emerald-500/20 text-emerald-400"
-                          : donation.status === "pendente"
-                          ? "bg-amber-500/20 text-amber-400"
-                          : "bg-rose-500/20 text-rose-400"
-                      }`}
-                    >
-                      {donation.status.charAt(0).toUpperCase() + donation.status.slice(1)}
-                    </span>
-                  </td>
-                  <td className="px-6 py-4">
-                    <div className="flex items-center justify-end gap-2">
-                      {donation.status === "pendente" && (
-                        <button
-                          onClick={() => handleConfirm(donation.id)}
-                          className="px-3 py-1 text-xs font-medium text-emerald-400 hover:text-emerald-300 hover:bg-emerald-500/10 rounded transition-colors"
-                        >
-                          Confirmar
-                        </button>
-                      )}
-                      {donation.status === "confirmada" && (
-                        <button
-                          onClick={() => handleRefundClick(donation.id)}
-                          className="px-3 py-1 text-xs font-medium text-rose-400 hover:text-rose-300 hover:bg-rose-500/10 rounded transition-colors"
-                        >
-                          Estornar
-                        </button>
-                      )}
-                    </div>
-                  </td>
-                </motion.tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </GlassCard>
+      {/* Modal 1: Registrar Doação */}
+      {isDonationModalOpen && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm animate-in fade-in duration-200">
+          <motion.div initial={{opacity:0, scale:0.95}} animate={{opacity:1, scale:1}} className="w-full max-w-xl bg-slate-900 border border-white/10 rounded-[2rem] shadow-2xl overflow-hidden flex flex-col max-h-[95vh]">
+            <div className="p-6 md:p-8 border-b border-white/5 flex justify-between items-center bg-slate-950/50">
+              <div>
+                <h2 className="text-2xl font-black text-white flex items-center gap-3">
+                    <FileCheck2 className="w-7 h-7 text-emerald-400" />
+                    Registrar Recebimento
+                </h2>
+                <p className="text-sm text-slate-400 mt-1">Insira os dados da doação física ou transferência direta.</p>
+              </div>
+              <button onClick={() => setIsDonationModalOpen(false)} className="w-10 h-10 bg-white/5 hover:bg-rose-500 rounded-full flex items-center justify-center text-slate-400 hover:text-white transition-colors">
+                <X className="w-5 h-5"/>
+              </button>
+            </div>
+            
+            <form onSubmit={handleSaveDonation} className="overflow-y-auto custom-scrollbar">
+              <div className="p-6 md:p-8 space-y-6">
+                
+                <div className="space-y-2">
+                  <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest">Nome do Doador</label>
+                  <div className="relative group">
+                    <UserIcon className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-300 transition-colors" />
+                    <input type="text" value={newDonation.donor} onChange={(e) => setNewDonation({...newDonation, donor: e.target.value})} className="w-full bg-slate-950/50 border border-white/10 rounded-xl pl-12 pr-4 py-3.5 text-white font-medium outline-none focus:border-blue-500 transition-all placeholder:text-slate-600" placeholder="Ex: Francisco Alencar" />
+                  </div>
+                </div>
 
-      {/* Refund Modal */}
-      {showRefundModal && (
-        <div className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center z-50 p-4">
-          <motion.div
-            initial={{ opacity: 0, scale: 0.9 }}
-            animate={{ opacity: 1, scale: 1 }}
-            className="w-full max-w-md"
-          >
-            <GlassCard>
-              <div className="p-6">
-                <h3 className="text-xl font-bold text-white mb-4">Motivo do Estorno</h3>
-                <textarea
-                  value={refundReason}
-                  onChange={(e) => setRefundReason(e.target.value)}
-                  placeholder="Digite o motivo do estorno (mínimo 10 caracteres)..."
-                  className="w-full h-32 px-4 py-3 bg-slate-800/50 border border-white/10 rounded-lg text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-rose-500 resize-none"
-                />
-                <p className="text-xs text-slate-500 mt-2">{refundReason.length}/10 caracteres</p>
-                <div className="flex gap-3 mt-4">
-                  <button
-                    onClick={() => {
-                      setShowRefundModal(false);
-                      setRefundReason("");
-                      setSelectedDonation(null);
-                    }}
-                    className="flex-1 px-4 py-2 bg-slate-700 hover:bg-slate-600 text-white rounded-lg transition-colors"
-                  >
-                    Cancelar
-                  </button>
-                  <button
-                    onClick={handleRefundConfirm}
-                    disabled={refundReason.length < 10}
-                    className="flex-1 px-4 py-2 bg-rose-600 hover:bg-rose-700 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-lg transition-colors"
-                  >
-                    Confirmar Estorno
-                  </button>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
+                  <div className="space-y-2 relative">
+                    <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest">Quantia (R$) *</label>
+                    <div className="relative">
+                      <DollarSign className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-emerald-400 font-bold" />
+                      <input required type="text" inputMode="decimal" value={newDonation.value} onChange={(e) => handleValueChange(e.target.value)} className="w-full bg-slate-950/50 border border-white/10 rounded-xl pl-12 pr-4 py-3.5 text-white font-black outline-none focus:border-emerald-500 transition-all placeholder:text-slate-600 text-lg" placeholder="0.00" />
+                    </div>
+                  </div>
+
+                  <div className="space-y-2 relative">
+                    <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest">Data do Recebimento</label>
+                    <div className="relative">
+                      <Calendar className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-200 z-10 pointer-events-none" />
+                      <input type="date" value={newDonation.date} onChange={(e) => setNewDonation({...newDonation, date: e.target.value})} className="w-full bg-slate-950/50 border border-white/10 rounded-xl pl-12 pr-4 py-3.5 text-white font-medium outline-none focus:border-rose-500 transition-all cursor-pointer" />
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 pt-2">
+                  <div className="space-y-2 relative">
+                    <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest block mb-1.5">Forma de Entrada</label>
+                    <div className="relative">
+                      {newDonation.method.includes("Espécie") ? <Banknote className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-emerald-400" /> : <CreditCard className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-300" />}
+                      <select value={newDonation.method} onChange={(e) => setNewDonation({...newDonation, method: e.target.value})} className="w-full bg-slate-950/50 border border-white/10 rounded-xl pl-12 pr-10 py-3.5 text-white font-medium outline-none focus:border-blue-500 transition-all cursor-pointer appearance-none">
+                        <option value="Dinheiro (Espécie)">Dinheiro (Espécie)</option>
+                        <option value="PIX">PIX</option>
+                        <option value="Cartão de Crédito">Cartão de Crédito</option>
+                        <option value="Transferência Bancária">Transferência Bancária</option>
+                      </select>
+                      <ChevronDown className="absolute right-4 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400 pointer-events-none" />
+                    </div>
+                  </div>
+
+                  <div className="space-y-2 relative">
+                    <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest block mb-1.5">Finalidade / Destinação</label>
+                    <div className="relative">
+                      <Tag className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-300" />
+                      <select value={newDonation.destination} onChange={(e) => setNewDonation({...newDonation, destination: e.target.value})} className="w-full bg-slate-950/50 border border-white/10 rounded-xl pl-12 pr-10 py-3.5 text-white font-medium outline-none focus:border-purple-500 transition-all cursor-pointer appearance-none">
+                        <option value="Uso Geral / Livre">Uso Geral / Livre</option>
+                        <option value="Tratamento do Rex">Tratamento do Rex</option>
+                        <option value="Ração e Nutrição">Ração e Nutrição</option>
+                        <option value="Infraestrutura Abrigo">Infraestrutura Abrigo</option>
+                      </select>
+                      <ChevronDown className="absolute right-4 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400 pointer-events-none" />
+                    </div>
+                  </div>
                 </div>
               </div>
-            </GlassCard>
+
+              <div className="p-6 border-t border-white/5 flex justify-end gap-3 bg-slate-950/50 mt-auto">
+                <button type="button" onClick={() => setIsDonationModalOpen(false)} className="px-6 py-3 font-bold text-slate-400 hover:text-white bg-white/5 hover:bg-white/10 rounded-xl transition-colors">Cancelar</button>
+                <button type="submit" className="px-8 py-3 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-xl shadow-lg flex items-center gap-2 transition-all disabled:opacity-50" disabled={!newDonation.value || Number(newDonation.value) <= 0}>
+                  <CheckCircle2 className="w-5 h-5" /> Validar Registro
+                </button>
+              </div>
+            </form>
+          </motion.div>
+        </div>
+      )}
+
+      {/* Modal 2: Detalhes */}
+      {selectedDonation && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm animate-in fade-in duration-200">
+          <motion.div initial={{opacity:0, scale:0.95}} animate={{opacity:1, scale:1}} className="w-full max-w-md bg-slate-900 border border-white/10 rounded-[2rem] shadow-2xl overflow-hidden flex flex-col">
+            <div className="p-6 md:p-8 border-b border-white/5 flex justify-between items-center bg-slate-950/50">
+              <div>
+                <h2 className="text-2xl font-black text-white flex items-center gap-3">
+                    <UserIcon className="w-6 h-6 text-blue-400" /> Comprovante
+                </h2>
+                <p className="text-xs font-bold text-slate-500 mt-1 uppercase tracking-widest">Código: #PET-{selectedDonation.id}F</p>
+              </div>
+              <button onClick={() => setSelectedDonation(null)} className="w-10 h-10 bg-white/5 hover:bg-rose-500 rounded-full flex items-center justify-center text-slate-400 hover:text-white transition-colors"><X className="w-5 h-5"/></button>
+            </div>
+            <div className="p-6 md:p-8 space-y-5">
+              <div className="flex justify-between items-center p-4 bg-slate-950/60 rounded-xl border border-white/5">
+                <span className="text-xs font-bold text-slate-500 uppercase tracking-widest">Valor do Aporte</span>
+                <span className="text-2xl font-black text-emerald-400">R$ {selectedDonation.value.toFixed(2).replace('.', ',')}</span>
+              </div>
+              <div className="space-y-3.5 text-sm">
+                <div className="flex justify-between border-b border-white/5 pb-2.5"><span className="text-slate-500">Doador:</span><span className="text-white font-bold">{selectedDonation.donor}</span></div>
+                <div className="flex justify-between border-b border-white/5 pb-2.5"><span className="text-slate-500">Forma:</span><span className="text-blue-400 font-bold">{selectedDonation.method}</span></div>
+                <div className="flex justify-between border-b border-white/5 pb-2.5"><span className="text-slate-500">Destinação:</span><span className="text-white font-medium">{selectedDonation.destination}</span></div>
+                <div className="flex justify-between border-b border-white/5 pb-2.5"><span className="text-slate-500">Data:</span><span className="text-white font-medium">{selectedDonation.date.split('-').reverse().join('/')}</span></div>
+                <div className="flex justify-between"><span className="text-slate-500">Criado Por:</span><span className="text-white font-mono text-xs">{selectedDonation.createdBy || "Sistema"}</span></div>
+              </div>
+            </div>
+          </motion.div>
+        </div>
+      )}
+
+      {/* Modal 3: Feedback */}
+      {feedbackModal && (
+        <div className="fixed inset-0 z-[110] flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm animate-in fade-in duration-200">
+          <motion.div initial={{opacity:0, scale:0.95}} animate={{opacity:1, scale:1}} className="w-full max-w-sm bg-slate-900 border border-white/10 rounded-[2rem] shadow-2xl p-8 text-center">
+            <div className="w-16 h-16 rounded-full bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center mx-auto mb-4">
+              <CheckCircle2 className="w-8 h-8 text-emerald-500" />
+            </div>
+            <h2 className="text-2xl font-black text-white mb-2">{feedbackModal.title}</h2>
+            <p className="text-sm font-medium text-slate-400 mb-6">{feedbackModal.message}</p>
+            <button onClick={() => setFeedbackModal(null)} className="w-full py-3 bg-slate-800 hover:bg-slate-700 text-white font-bold rounded-xl transition-all">Fechar Janela</button>
           </motion.div>
         </div>
       )}
     </div>
   );
 }
+
+function UserIcon(props: any) { return <svg {...props} xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>; }

@@ -1,278 +1,246 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { GlassCard } from "../components/GlassCard";
-import { CheckCircle, XCircle, Clock, FileEdit, Syringe, DollarSign, Skull } from "lucide-react";
+import { Check, X, Loader2, User, Clock, ArrowRight, FileText, Scale, Activity, AlertTriangle, CheckCircle2, XCircle } from "lucide-react";
 import { motion } from "motion/react";
+import { collection, getDocs, doc, updateDoc, deleteDoc } from "firebase/firestore";
+import { db } from "../../lib/firebase";
 
-interface PendingItem {
-  id: number;
-  type: "edit" | "castration" | "donation" | "death";
-  typeLabel: string;
-  animalName?: string;
-  animalPhoto?: string;
-  volunteer: string;
-  timestamp: string;
-  before?: string;
-  after?: string;
-  details?: string;
+// --- INTERFACES ---
+interface PendingChange {
+  id: string;
+  type: "Edição de Animal" | "Status de Castração" | "Protocolo Clínico";
+  animalId: string;
+  animalName: string;
+  volunteerName: string;
+  timeAgo: string;
+  fieldAffected: string; // Ex: 'weight', 'castrado'
+  oldValue: string;
+  newValue: string;
 }
 
-const pendingItems: PendingItem[] = [
-  {
-    id: 1,
-    type: "edit",
-    typeLabel: "Edição de Animal",
-    animalName: "Rex",
-    animalPhoto: "🐕",
-    volunteer: "Maria Santos",
-    timestamp: "2h atrás",
-    before: "Peso: 8.5kg",
-    after: "Peso: 9.1kg",
-  },
-  {
-    id: 2,
-    type: "castration",
-    typeLabel: "Status de Castração",
-    animalName: "Luna",
-    animalPhoto: "🐱",
-    volunteer: "Carlos Souza",
-    timestamp: "5h atrás",
-    before: "Não castrada",
-    after: "Castrada (realizado em 20/04/2026)",
-  },
-  {
-    id: 3,
-    type: "donation",
-    typeLabel: "Doação",
-    volunteer: "Ana Costa",
-    timestamp: "1d atrás",
-    details: "PIX - R$ 150,00 - Doador Anônimo",
-  },
-  {
-    id: 4,
-    type: "edit",
-    typeLabel: "Edição de Animal",
-    animalName: "Bob",
-    animalPhoto: "🐕",
-    volunteer: "Pedro Lima",
-    timestamp: "3d 2h atrás",
-    before: "Status: Em cuidado",
-    after: "Status: Para Adoção",
-  },
-  {
-    id: 5,
-    type: "death",
-    typeLabel: "Registro de Óbito",
-    animalName: "Mel",
-    animalPhoto: "🐱",
-    volunteer: "Julia Rocha",
-    timestamp: "4h atrás",
-    details: "Data: 22/04/2026 - Causa: Natural",
-  },
-];
-
-const typeIcons = {
-  edit: FileEdit,
-  castration: Syringe,
-  donation: DollarSign,
-  death: Skull,
-};
-
-const typeBgColors = {
-  edit: "bg-blue-500/10",
-  castration: "bg-purple-500/10",
-  donation: "bg-emerald-500/10",
-  death: "bg-rose-500/10",
-};
-
-const typeTextColors = {
-  edit: "text-blue-400",
-  castration: "text-purple-400",
-  donation: "text-emerald-400",
-  death: "text-rose-400",
-};
-
 export function Approvals() {
-  const [items, setItems] = useState(pendingItems);
-  const [showRejectModal, setShowRejectModal] = useState(false);
-  const [selectedItem, setSelectedItem] = useState<number | null>(null);
-  const [rejectionReason, setRejectionReason] = useState("");
+  const [pendingChanges, setPendingChanges] = useState<PendingChange[]>([]);
+  const [loading, setLoading] = useState(true);
 
-  const handleApprove = (id: number) => {
-    setItems(items.filter((item) => item.id !== id));
-  };
+  // Estados para os Modais Customizados do Sistema
+  const [approvalModalOpen, setApprovalModalOpen] = useState(false);
+  const [isProcessing, setIsProcessing] = useState(false);
+  const [activeAction, setActiveAction] = useState<{ change: PendingChange; status: "Aprovado" | "Rejeitado" } | null>(null);
 
-  const handleRejectClick = (id: number) => {
-    setSelectedItem(id);
-    setShowRejectModal(true);
-  };
-
-  const handleRejectConfirm = () => {
-    if (rejectionReason.length >= 10 && selectedItem) {
-      setItems(items.filter((item) => item.id !== selectedItem));
-      setShowRejectModal(false);
-      setRejectionReason("");
-      setSelectedItem(null);
+  // 1. Buscar solicitações pendentes no Firebase
+  const fetchPendingChanges = async () => {
+    setLoading(true);
+    try {
+      const snap = await getDocs(collection(db, "pendencias"));
+      const loaded = snap.docs.map(doc => ({ id: doc.id, ...doc.data() })) as PendingChange[];
+      setPendingChanges(loaded);
+    } catch (error) {
+      console.error("Erro ao carregar fila de aprovações:", error);
+    } finally {
+      setLoading(false);
     }
   };
 
-  const isUrgent = (timestamp: string) => timestamp.includes("3d") || timestamp.includes("4d");
+  useEffect(() => {
+    fetchPendingChanges();
+  }, []);
+
+  // 2. Preparar ação (Abre o Modal Customizado do Sistema)
+  const handleTriggerAction = (change: PendingChange, status: "Aprovado" | "Rejeitado") => {
+    setActiveAction({ change, status });
+    setApprovalModalOpen(true);
+  };
+
+  // 3. Confirmar e Executar Operação no Firebase
+  const handleConfirmAction = async () => {
+    if (!activeAction) return;
+    setIsProcessing(true);
+
+    const { change, status } = activeAction;
+
+    try {
+      // Se for aprovado, aplica a mudança diretamente na ficha real do animal
+      if (status === "Aprovado") {
+        const animalRef = doc(db, "animais", change.animalId);
+        
+        // Conversão inteligente de tipos (Ex: se for boleano de castração ou número de peso)
+        let formattedValue: any = change.newValue;
+        if (change.newValue === "true") formattedValue = true;
+        if (change.newValue === "false") formattedValue = false;
+        if (!isNaN(Number(change.newValue)) && change.fieldAffected === "weight") {
+          formattedValue = Number(change.newValue);
+        }
+
+        await updateDoc(animalRef, {
+          [change.fieldAffected]: formattedValue
+        });
+      }
+
+      // Em ambos os casos (Aprovado/Rejeitado), o pedido sai da fila de pendências
+      await deleteDoc(doc(db, "pendencias", change.id));
+      
+      // Atualiza o estado local e fecha a janela
+      setPendingChanges(prev => prev.filter(p => p.id !== change.id));
+      setApprovalModalOpen(false);
+      setActiveAction(null);
+    } catch (error) {
+      console.error("Erro ao processar decisão administrativa:", error);
+    } finally {
+      setIsProcessing(false);
+    }
+  };
+
+  // Retorna o ícone correto baseado no tipo de alteração que o cuidador fez
+  const getActionIcon = (type: string) => {
+    switch (type) {
+      case "Edição de Animal": return <Scale className="w-5 h-5 text-blue-400" />;
+      case "Status de Castração": return <Activity className="w-5 h-5 text-purple-400" />;
+      default: return <FileText className="w-5 h-5 text-amber-400" />;
+    }
+  };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 animate-in fade-in duration-300">
+      
+      {/* CABEÇALHO */}
       <div>
         <h1 className="text-3xl font-bold text-white mb-2">Aprovação de Pendências</h1>
-        <p className="text-slate-400">{items.length} itens aguardando aprovação</p>
+        <p className="text-slate-400">
+          {loading ? "A consultar fila..." : `${pendingChanges.length} itens aguardando aprovação administrativa`}
+        </p>
       </div>
 
-      {items.length === 0 ? (
-        <GlassCard>
-          <div className="p-12 text-center">
-            <div className="w-24 h-24 rounded-full bg-emerald-500/10 flex items-center justify-center mx-auto mb-4">
-              <CheckCircle className="w-12 h-12 text-emerald-400" />
-            </div>
-            <h3 className="text-xl font-bold text-white mb-2">Tudo em dia!</h3>
-            <p className="text-slate-400">Nenhuma pendência no momento</p>
-          </div>
-        </GlassCard>
+      {/* LISTA DE CARDS FLUIDOS */}
+      {loading ? (
+        <div className="flex flex-col items-center justify-center py-20">
+          <Loader2 className="w-10 h-10 animate-spin text-blue-500 mb-4" />
+          <p className="text-slate-400 font-medium">Sincronizando registros com o banco de dados...</p>
+        </div>
       ) : (
         <div className="space-y-4">
-          {items.map((item, index) => {
-            const Icon = typeIcons[item.type];
-            const bgColor = typeBgColors[item.type];
-            const textColor = typeTextColors[item.type];
-            const urgent = isUrgent(item.timestamp);
-
-            return (
-              <GlassCard key={item.id} delay={index * 0.05}>
-                <motion.div
-                  initial={{ opacity: 0, y: 10 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ delay: index * 0.05 }}
-                  className={`p-6 ${
-                    urgent ? "border-l-4 border-amber-500 shadow-[0_0_24px_rgba(251,191,36,0.2)]" : ""
-                  }`}
-                >
-                  <div className="flex items-start justify-between mb-4">
-                    <div className="flex items-start gap-4">
-                      <div className={`p-3 rounded-lg ${bgColor}`}>
-                        <Icon className={`w-6 h-6 ${textColor}`} />
-                      </div>
-                      <div>
-                        <div className="flex items-center gap-2 mb-1">
-                          <h3 className="text-lg font-bold text-white">{item.typeLabel}</h3>
-                          {urgent && (
-                            <span className="px-2 py-1 rounded-full bg-amber-500/20 text-amber-400 text-xs font-medium">
-                              Urgente
-                            </span>
-                          )}
-                        </div>
-                        <div className="flex items-center gap-2 text-sm text-slate-400">
-                          <span>Por: {item.volunteer}</span>
-                          <span>•</span>
-                          <div className="flex items-center gap-1">
-                            <Clock className="w-3 h-3" />
-                            {item.timestamp}
-                          </div>
-                        </div>
+          {pendingChanges.map((item) => (
+            <GlassCard key={item.id}>
+              <div className="p-6">
+                
+                {/* Meta-dados Superior */}
+                <div className="flex flex-wrap items-center justify-between gap-4 mb-4 border-b border-white/5 pb-4">
+                  <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 rounded-xl bg-slate-950/50 border border-white/5 flex items-center justify-center shadow-inner">
+                      {getActionIcon(item.type)}
+                    </div>
+                    <div>
+                      <h3 className="text-lg font-bold text-white">{item.type}</h3>
+                      <div className="flex items-center gap-3 text-xs font-bold text-slate-500 uppercase tracking-wider mt-0.5">
+                        <span className="flex items-center gap-1"><User className="w-3.5 h-3.5" /> Por: {item.volunteerName}</span>
+                        <span>•</span>
+                        <span className="flex items-center gap-1"><Clock className="w-3.5 h-3.5" /> {item.timeAgo}</span>
                       </div>
                     </div>
                   </div>
+                </div>
 
-                  {item.animalName && (
-                    <div className="flex items-center gap-3 mb-4 p-3 rounded-lg bg-slate-800/30">
-                      <div className="w-12 h-12 rounded-lg bg-gradient-to-br from-blue-500/20 to-purple-500/20 flex items-center justify-center text-3xl">
-                        {item.animalPhoto}
-                      </div>
-                      <span className="text-white font-medium">{item.animalName}</span>
-                    </div>
-                  )}
+                {/* Target Animal */}
+                <div className="mb-4">
+                  <p className="text-[10px] font-black text-blue-400 uppercase tracking-widest mb-1">Animal Afetado</p>
+                  <p className="text-base font-bold text-white flex items-center gap-2">🐾 {item.animalName}</p>
+                </div>
 
-                  {item.before && item.after && (
-                    <div className="grid grid-cols-2 gap-4 mb-4">
-                      <div className="p-4 rounded-lg bg-slate-800/30 border border-rose-500/20">
-                        <p className="text-xs text-slate-500 mb-1">Antes</p>
-                        <p className="text-sm text-slate-300">{item.before}</p>
-                      </div>
-                      <div className="p-4 rounded-lg bg-slate-800/30 border border-emerald-500/20">
-                        <p className="text-xs text-slate-500 mb-1">Depois</p>
-                        <p className="text-sm text-slate-300">{item.after}</p>
-                      </div>
-                    </div>
-                  )}
-
-                  {item.details && (
-                    <div className="mb-4 p-4 rounded-lg bg-slate-800/30">
-                      <p className="text-sm text-slate-300">{item.details}</p>
-                    </div>
-                  )}
-
-                  <div className="flex gap-3">
-                    <button
-                      onClick={() => handleApprove(item.id)}
-                      className="flex-1 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg flex items-center justify-center gap-2 transition-colors"
-                    >
-                      <CheckCircle className="w-5 h-5" />
-                      Aprovar
-                    </button>
-                    <button
-                      onClick={() => handleRejectClick(item.id)}
-                      className="flex-1 px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-lg flex items-center justify-center gap-2 transition-colors"
-                    >
-                      <XCircle className="w-5 h-5" />
-                      Rejeitar
-                    </button>
+                {/* Caixa Comparativa: Antes vs Depois */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-5">
+                  <div className="p-4 bg-slate-950/40 border border-white/5 rounded-xl">
+                    <p className="text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1">Antes</p>
+                    <p className="text-sm font-bold text-slate-400">{item.oldValue}</p>
                   </div>
-                </motion.div>
-              </GlassCard>
-            );
-          })}
+                  <div className="p-4 bg-slate-950/60 border border-blue-500/20 rounded-xl relative overflow-hidden">
+                    <p className="text-[10px] font-black text-blue-400 uppercase tracking-widest mb-1">Depois (Proposto)</p>
+                    <p className="text-sm font-black text-emerald-400 flex items-center gap-2">
+                      <ArrowRight className="w-4 h-4 text-slate-500" /> {item.newValue}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Ações de Revisão */}
+                <div className="flex gap-3">
+                  <button 
+                    onClick={() => handleTriggerAction(item, "Aprovado")}
+                    className="flex-1 py-3 bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/20 text-emerald-400 font-bold rounded-xl flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                  >
+                    <Check className="w-4 h-4" /> Aprovar Alteração
+                  </button>
+                  <button 
+                    onClick={() => handleTriggerAction(item, "Rejeitado")}
+                    className="flex-1 py-3 bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/20 text-rose-400 font-bold rounded-xl flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                  >
+                    <X className="w-4 h-4" /> Rejeitar
+                  </button>
+                </div>
+
+              </div>
+            </GlassCard>
+          ))}
+
+          {pendingChanges.length === 0 && (
+            <div className="py-20 text-center bg-slate-900/30 border border-white/5 rounded-[2rem]">
+              <CheckCircle2 className="w-12 h-12 text-slate-600 mx-auto mb-4" />
+              <p className="text-slate-400 font-medium">Excelente trabalho! Tudo limpo e nenhuma pendência para revisão.</p>
+            </div>
+          )}
         </div>
       )}
 
-      {/* Reject Modal */}
-      {showRejectModal && (
-        <div className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center z-50 p-4">
-          <motion.div
-            initial={{ opacity: 0, scale: 0.9 }}
-            animate={{ opacity: 1, scale: 1 }}
-            className="w-full max-w-md"
-          >
-            <GlassCard>
-              <div className="p-6">
-                <h3 className="text-xl font-bold text-white mb-4">Motivo da Rejeição</h3>
-                <textarea
-                  value={rejectionReason}
-                  onChange={(e) => setRejectionReason(e.target.value)}
-                  placeholder="Digite o motivo da rejeição (mínimo 10 caracteres)..."
-                  className="w-full h-32 px-4 py-3 bg-slate-800/50 border border-white/10 rounded-lg text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-rose-500 resize-none"
-                />
-                <p className="text-xs text-slate-500 mt-2">
-                  {rejectionReason.length}/10 caracteres
-                </p>
-                <div className="flex gap-3 mt-4">
-                  <button
-                    onClick={() => {
-                      setShowRejectModal(false);
-                      setRejectionReason("");
-                      setSelectedItem(null);
-                    }}
-                    className="flex-1 px-4 py-2 bg-slate-700 hover:bg-slate-600 text-white rounded-lg transition-colors"
-                  >
-                    Cancelar
-                  </button>
-                  <button
-                    onClick={handleRejectConfirm}
-                    disabled={rejectionReason.length < 10}
-                    className="flex-1 px-4 py-2 bg-rose-600 hover:bg-rose-700 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-lg transition-colors"
-                  >
-                    Confirmar Rejeição
-                  </button>
-                </div>
+      {/* --- MODAL DE CONFIRMAÇÃO DO SISTEMA (Substitui Alertas Nativos) --- */}
+      {approvalModalOpen && activeAction && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm animate-in fade-in duration-200">
+          <motion.div initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }} className="w-full max-w-md bg-slate-900 border border-white/10 rounded-[2rem] shadow-2xl overflow-hidden flex flex-col">
+            <div className="p-6 md:p-8 text-center">
+              
+              <div className={`w-16 h-16 rounded-full flex items-center justify-center mx-auto mb-4 border ${
+                activeAction.status === "Aprovado" ? "bg-emerald-500/10 border-emerald-500/20 text-emerald-500" : "bg-rose-500/10 border-rose-500/20 text-rose-500"
+              }`}>
+                {activeAction.status === "Aprovado" ? <CheckCircle2 className="w-8 h-8" /> : <XCircle className="w-8 h-8" />}
               </div>
-            </GlassCard>
+
+              <h2 className="text-2xl font-black text-white mb-2">
+                {activeAction.status === "Aprovado" ? "Confirmar Aprovação?" : "Rejeitar Alteração?"}
+              </h2>
+              
+              <p className="text-sm text-slate-400 leading-relaxed">
+                {activeAction.status === "Aprovado" 
+                  ? `Você está prestes a validar a alteração proposta por ${activeAction.change.volunteerName}. Os dados reais do animal ${activeAction.change.animalName} serão atualizados imediatamente.`
+                  : `Tem certeza que deseja descartar a proposta feita por ${activeAction.change.volunteerName}? Nenhuma mudança será aplicada na ficha do animal.`
+                }
+              </p>
+            </div>
+
+            <div className="p-5 border-t border-white/5 flex justify-center gap-3 bg-slate-950/50">
+              <button 
+                onClick={() => setApprovalModalOpen(false)}
+                disabled={isProcessing}
+                className="flex-1 px-6 py-3 font-bold text-slate-300 hover:text-white bg-white/5 hover:bg-white/10 rounded-xl transition-colors disabled:opacity-50"
+              >
+                Cancelar
+              </button>
+              
+              <button 
+                onClick={handleConfirmAction}
+                disabled={isProcessing}
+                className={`flex-1 px-6 py-3 text-white font-bold rounded-xl shadow-lg transition-all active:scale-95 flex justify-center items-center gap-2 disabled:opacity-50 ${
+                  activeAction.status === "Aprovado" ? "bg-emerald-600 hover:bg-emerald-500 shadow-emerald-600/20" : "bg-rose-600 hover:bg-rose-500 shadow-rose-600/20"
+                }`}
+              >
+                {isProcessing ? (
+                  <><Loader2 className="w-4 h-4 animate-spin" /> Processando...</>
+                ) : (
+                  <>
+                    {activeAction.status === "Aprovado" ? "Sim, Aplicar" : "Sim, Rejeitar"}
+                  </>
+                )}
+              </button>
+            </div>
           </motion.div>
         </div>
       )}
+
     </div>
   );
 }
