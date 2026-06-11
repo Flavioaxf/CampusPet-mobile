@@ -8,6 +8,7 @@ import { AnimalProfile } from "./components/AnimalProfile";
 import { Inspection } from "./components/Inspection";
 import { ReportOccurrence } from "./components/ReportOccurrence";
 import { Notifications } from "./components/Notifications";
+import { Profile } from "./components/Profile";
 
 export const router = createBrowserRouter([
   {
@@ -21,6 +22,7 @@ export const router = createBrowserRouter([
       { path: "inspection", Component: Inspection },
       { path: "report", Component: ReportOccurrence },
       { path: "notifications", Component: Notifications },
+      { path: "perfil", Component: Profile },
     ],
   },
   {

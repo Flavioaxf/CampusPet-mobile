@@ -6,6 +6,23 @@ import {
 } from "lucide-react";
 import { collection, getDocs, addDoc } from "firebase/firestore";
 import { db, auth } from "../../lib/firebase";
+import { MapContainer, TileLayer, Marker, useMapEvents } from "react-leaflet";
+import L from "leaflet";
+import "leaflet/dist/leaflet.css";
+import { OcorrenciaService } from "@campuspet/core";
+
+// --- COORDENADAS PRECISAS UERN NATAL (CAMPUS POTENGI) ---
+const CENTER_MAP: [number, number] = [-5.75465, -35.23960];
+
+// Marcador personalizado institucional de emergência
+const pinIcon = new L.DivIcon({
+  className: "bg-transparent",
+  html: `<div style="background-color: #f43f5e; width: 32px; height: 32px; border-radius: 50%; display: flex; align-items: center; justify-content: center; border: 2px solid #0f172a; font-size: 15px; box-shadow: 0 4px 8px rgba(0,0,0,0.5);">
+            🚨
+         </div>`,
+  iconSize: [32, 32],
+  iconAnchor: [16, 32],
+});
 
 export function ReportOccurrence() {
   const navigate = useNavigate();
@@ -22,6 +39,9 @@ export function ReportOccurrence() {
     descricao: ""
   });
 
+  const [inputMode, setInputMode] = useState<"manual" | "map">("manual");
+  const [markerPos, setMarkerPos] = useState<[number, number] | null>(null);
+
   useEffect(() => {
     const fetchAnimals = async () => {
       try {
@@ -36,6 +56,21 @@ export function ReportOccurrence() {
     fetchAnimals();
   }, []);
 
+  // Escutador de cliques no mapa
+  function MapClickHandler() {
+    useMapEvents({
+      click(e) {
+        const coords: [number, number] = [e.latlng.lat, e.latlng.lng];
+        setMarkerPos(coords);
+        setFormData(prev => ({
+          ...prev,
+          localizacao: `Lat: ${coords[0].toFixed(6)}, Lng: ${coords[1].toFixed(6)}`
+        }));
+      },
+    });
+    return null;
+  }
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsSubmitting(true);
@@ -46,14 +81,30 @@ export function ReportOccurrence() {
       // Obter o nome do animal para facilitar a leitura no back-office
       const animalName = animals.find(a => a.id === formData.animalId)?.name || "Nenhum animal associado";
 
-      // Grava na coleção "denuncias" (que alimenta os alertas do Admin e do Home)
+      const coords = markerPos ? { lat: markerPos[0], lng: markerPos[1] } : null;
+
+      // 1. Grava na coleção "denuncias" (para compatibilidade com dashboards legados)
       await addDoc(collection(db, "denuncias"), {
         localizacao: formData.localizacao,
         descricao: `[${formData.tipo}] - Animal: ${animalName}. ${formData.descricao}`,
         data: new Date().toISOString(),
         status: "Pendente",
         author: userName,
-        animalId: formData.animalId // Guarda o ID para o Admin poder clicar e ver a ficha médica
+        animalId: formData.animalId || null,
+        coordenadas: coords
+      });
+
+      // 2. Grava na coleção "ocorrencias" usando o OcorrenciaService
+      const service = new OcorrenciaService(db);
+      await service.reportarOcorrencia({
+        localizacao: formData.localizacao,
+        descricao: formData.descricao,
+        tipo: formData.tipo,
+        data: new Date().toISOString(),
+        status: "PENDENTE",
+        author: userName,
+        animalId: formData.animalId || null,
+        coordenadas: coords
       });
 
       setIsSuccess(true);
@@ -147,18 +198,89 @@ export function ReportOccurrence() {
               </select>
             </div>
 
-            <div className="flex flex-col gap-1.5">
-              <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest flex items-center gap-2">
-                <MapPin className="w-3 h-3 text-emerald-400" /> Localização Exata *
-              </label>
-              <input
-                required
-                type="text"
-                value={formData.localizacao}
-                onChange={e => setFormData({ ...formData, localizacao: e.target.value })}
-                placeholder="Ex: Estacionamento do Bloco F..."
-                className="w-full bg-slate-950/50 border border-white/10 focus:border-emerald-500 rounded-xl px-4 py-3 text-white text-sm outline-none transition-colors"
-              />
+            <div className="flex flex-col gap-2.5">
+              <div className="flex justify-between items-center">
+                <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest flex items-center gap-2">
+                  <MapPin className="w-3 h-3 text-emerald-400" /> Localização Exata *
+                </label>
+                
+                {/* Selector de inserção */}
+                <div className="flex bg-slate-950 p-0.5 rounded-lg border border-white/5 text-[10px]">
+                  <button
+                    type="button"
+                    onClick={() => setInputMode("manual")}
+                    className={`px-2.5 py-1 font-bold rounded-md transition-all ${
+                      inputMode === "manual"
+                        ? "bg-rose-600 text-white shadow"
+                        : "text-slate-400 hover:text-white"
+                    }`}
+                  >
+                    Manual
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setInputMode("map");
+                      if (!markerPos) {
+                        setMarkerPos(CENTER_MAP);
+                        setFormData(prev => ({
+                          ...prev,
+                          localizacao: `Lat: ${CENTER_MAP[0].toFixed(6)}, Lng: ${CENTER_MAP[1].toFixed(6)}`
+                        }));
+                      }
+                    }}
+                    className={`px-2.5 py-1 font-bold rounded-md transition-all ${
+                      inputMode === "map"
+                        ? "bg-rose-600 text-white shadow"
+                        : "text-slate-400 hover:text-white"
+                    }`}
+                  >
+                    Mapa
+                  </button>
+                </div>
+              </div>
+
+              {inputMode === "manual" ? (
+                <input
+                  required
+                  type="text"
+                  value={formData.localizacao}
+                  onChange={e => setFormData({ ...formData, localizacao: e.target.value })}
+                  placeholder="Ex: Estacionamento do Bloco F..."
+                  className="w-full bg-slate-950/50 border border-white/10 focus:border-emerald-500 rounded-xl px-4 py-3 text-white text-sm outline-none transition-colors"
+                />
+              ) : (
+                <div className="space-y-2">
+                  <input
+                    required
+                    readOnly
+                    type="text"
+                    value={formData.localizacao}
+                    placeholder="Clique no mapa para marcar a localização..."
+                    className="w-full bg-slate-950/30 border border-white/5 rounded-xl px-4 py-3 text-slate-400 text-sm outline-none cursor-default"
+                  />
+                  <div className="relative w-full h-[220px] rounded-xl border border-white/10 overflow-hidden z-0 shadow-inner">
+                    <MapContainer
+                      center={CENTER_MAP}
+                      zoom={17}
+                      scrollWheelZoom={true}
+                      style={{ width: "100%", height: "100%" }}
+                    >
+                      <TileLayer
+                        attribution='&copy; Google Satélite'
+                        url="https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}"
+                      />
+                      <MapClickHandler />
+                      {markerPos && (
+                        <Marker position={markerPos} icon={pinIcon} />
+                      )}
+                    </MapContainer>
+                  </div>
+                  <p className="text-[9px] text-slate-500 italic">
+                    Toque no mapa satélite para posicionar o alerta de emergência.
+                  </p>
+                </div>
+              )}
             </div>
 
             <div className="flex flex-col gap-1.5">

@@ -11,6 +11,7 @@ import { motion, AnimatePresence } from "motion/react";
 import { MapContainer, TileLayer, Marker, Popup, useMapEvents } from "react-leaflet";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
+import { OcorrenciaService } from "@campuspet/core";
 
 // --- COORDENADAS PRECISAS UERN NATAL (CAMPUS POTENGI) ---
 const CENTER_MAP: [number, number] = [-5.75465, -35.23960];
@@ -29,6 +30,7 @@ const createIcon = (emoji: string, color: string) => new L.DivIcon({
 const icons = {
   water: createIcon("💧", "#10b981"),
   food: createIcon("🍲", "#f59e0b"),
+  occurrence: createIcon("⚠️", "#f43f5e"),
 };
 
 interface FeedingPoint {
@@ -61,6 +63,22 @@ export function Inspection() {
   const [refillForm, setRefillForm] = useState({ foodAdded: false, waterAdded: false, note: "" });
   const [isSubmittingRefill, setIsSubmittingRefill] = useState(false);
   const [successRefill, setSuccessRefill] = useState(false);
+
+  // Ocorrências Geolocalizadas
+  const [ocorrenciasAtivas, setOcorrenciasAtivas] = useState<any[]>([]);
+
+  useEffect(() => {
+    const service = new OcorrenciaService(db);
+    const unsubscribe = service.observarOcorrenciasAbertas(
+      (ocorrencias) => {
+        setOcorrenciasAtivas(ocorrencias);
+      },
+      (err) => {
+        console.error("Erro ao observar ocorrências no mapa geral:", err);
+      }
+    );
+    return () => unsubscribe();
+  }, []);
 
   useEffect(() => {
     const fetchPoints = async () => {
@@ -225,6 +243,46 @@ export function Inspection() {
               }}
             />
           ))}
+
+          {/* Ocorrências geolocalizadas */}
+          {ocorrenciasAtivas
+            .filter(o => o.coordenadas && typeof o.coordenadas.lat === 'number' && typeof o.coordenadas.lng === 'number')
+            .map((occ) => (
+              <Marker 
+                key={occ.id} 
+                position={[occ.coordenadas.lat, occ.coordenadas.lng]} 
+                icon={icons.occurrence}
+              >
+                <Popup>
+                  <div className="p-2.5 font-sans text-slate-900 w-[240px] flex flex-col gap-2">
+                    <div className="flex justify-between items-start border-b border-slate-200 pb-1.5">
+                      <h3 className="font-extrabold text-rose-600 text-sm leading-tight max-w-[150px]">
+                        🚨 {occ.tipo || occ.title || "Emergência"}
+                      </h3>
+                      <span className={`text-[9px] font-black uppercase tracking-wider px-2 py-0.5 rounded ${
+                        occ.status === "PENDENTE" || occ.status === "Pendente"
+                          ? "bg-amber-100 text-amber-800 border border-amber-200"
+                          : "bg-blue-100 text-blue-800 border border-blue-200"
+                      }`}>
+                        {occ.status}
+                      </span>
+                    </div>
+                    
+                    <div className="text-xs leading-relaxed text-slate-700">
+                      <p className="font-semibold text-slate-800">Descrição:</p>
+                      <p className="italic bg-slate-50 p-1.5 rounded border border-slate-100 max-h-[80px] overflow-y-auto mt-0.5">
+                        {occ.descricao || occ.description || "Sem descrição adicional."}
+                      </p>
+                    </div>
+
+                    <div className="text-[10px] text-slate-400 flex flex-col gap-0.5 border-t border-slate-100 pt-1.5">
+                      <p><strong>Reportado por:</strong> {occ.author || "Anônimo"}</p>
+                      <p><strong>Data:</strong> {occ.data ? new Date(occ.data).toLocaleString("pt-BR") : (occ.date ? new Date(occ.date).toLocaleString("pt-BR") : "—")}</p>
+                    </div>
+                  </div>
+                </Popup>
+              </Marker>
+            ))}
         </MapContainer>
         
         {loading && (
