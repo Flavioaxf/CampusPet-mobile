@@ -2,7 +2,7 @@ import { useState, useEffect } from "react";
 import { Outlet, useLocation, useNavigate } from "react-router-dom";
 import { Home, PawPrint, Clipboard, Bell, Loader2 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
-import { onAuthStateChanged } from "firebase/auth";
+import { onAuthStateChanged, signOut } from "firebase/auth"; // <-- Importamos o signOut
 import { auth } from "../../lib/firebase";
 
 export function Root() {
@@ -10,18 +10,45 @@ export function Root() {
   const navigate = useNavigate();
   const [isAuthChecking, setIsAuthChecking] = useState(true);
 
-  // --- GUARDIÃO DE AUTENTICAÇÃO ---
-  // Verifica se existe alguém logado antes de mostrar o App
+  // --- GUARDIÃO DE AUTENTICAÇÃO E TEMPO DE TELA ---
   useEffect(() => {
+    // 1. Vigia a sessão ativa
     const unsubscribe = onAuthStateChanged(auth, (user) => {
       if (!user) {
-        // Se não tem utilizador, manda para o Login imediatamente
         navigate("/login");
       }
       setIsAuthChecking(false);
     });
 
-    return () => unsubscribe();
+    // 2. REGRA DE INATIVIDADE (Definido para 1 minuto)
+    const TEMPO_LIMITE_MS = 1 * 60 * 1000; 
+
+    const handleVisibilityChange = () => {
+      if (document.hidden) {
+        // O app foi minimizado ou a tela bloqueada. Grava a hora de saída.
+        localStorage.setItem("horaSaida", Date.now().toString());
+      } else {
+        // O app voltou para a tela do usuário. Verifica quanto tempo passou.
+        const horaSaida = localStorage.getItem("horaSaida");
+        if (horaSaida) {
+          const tempoFora = Date.now() - parseInt(horaSaida, 10);
+          
+          if (tempoFora > TEMPO_LIMITE_MS) {
+            // Tempo esgotado! Desconecta à força.
+            signOut(auth);
+            localStorage.removeItem("horaSaida");
+          }
+        }
+      }
+    };
+
+    // Escuta as mudanças de visibilidade do sistema do celular
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+
+    return () => {
+      unsubscribe();
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
   }, [navigate]);
 
   const navItems = [
@@ -31,7 +58,6 @@ export function Root() {
     { path: "/notifications", icon: Bell, label: "Notificações" },
   ];
 
-  // Tela de Loading enquanto verifica a sessão no Firebase
   if (isAuthChecking) {
     return (
       <div className="h-screen w-full flex flex-col items-center justify-center bg-[#020617]">
@@ -46,7 +72,6 @@ export function Root() {
   return (
     <div className="flex flex-col h-screen max-w-[390px] mx-auto bg-[#020617] relative">
       <main className="flex-1 overflow-y-auto pb-20 custom-scrollbar relative">
-        {/* Animação de Transição de Página */}
         <AnimatePresence mode="wait">
           <motion.div
             key={location.pathname}

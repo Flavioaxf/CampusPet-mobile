@@ -3,9 +3,10 @@ import { useNavigate } from "react-router-dom";
 import { 
   PawPrint, MapPin, AlertTriangle,
   PlusCircle, Map, ShieldAlert, Loader2, 
-  ChevronRight, Bell, User 
+  ChevronRight, Bell, User, LogOut 
 } from "lucide-react";
 import { collection, getDocs, query, where } from "firebase/firestore";
+import { signOut } from "firebase/auth";
 import { db, auth } from "../../lib/firebase";
 
 interface Animal {
@@ -111,6 +112,16 @@ export function Home() {
     fetchDashboardData();
   }, []);
 
+  // --- FUNÇÃO DE LOGOUT MANUAL ---
+  const handleLogout = async () => {
+    try {
+      await signOut(auth);
+      // O Root.tsx vai automaticamente detetar a saída e redirecionar para o /login
+    } catch (error) {
+      console.error("Erro ao tentar sair:", error);
+    }
+  };
+
   return (
     <div className="min-h-screen bg-[#020617] text-slate-200 pb-24 relative overflow-x-hidden">
       <div className="absolute top-[-10dvh] left-[-20vw] w-80 h-80 bg-blue-600/15 rounded-full blur-[100px] pointer-events-none"></div>
@@ -128,15 +139,26 @@ export function Home() {
             </div>
           </div>
           
-          <button 
-            onClick={() => navigate("/notifications")} 
-            className="relative w-10 h-10 rounded-xl bg-white/5 border border-white/5 text-slate-400 hover:text-white flex items-center justify-center transition-all"
-          >
-            <Bell className="w-5 h-5" />
-            {stats.pendingAlerts > 0 && (
-              <span className="absolute top-0 right-0 w-3 h-3 bg-rose-500 border-2 border-[#020617] rounded-full"></span>
-            )}
-          </button>
+          {/* GRUPO DE AÇÕES (NOTIFICAÇÕES E SAIR) */}
+          <div className="flex items-center gap-2">
+            <button 
+              onClick={() => navigate("/notifications")} 
+              className="relative w-10 h-10 rounded-xl bg-white/5 border border-white/5 text-slate-400 hover:text-white flex items-center justify-center transition-all"
+            >
+              <Bell className="w-5 h-5" />
+              {stats.pendingAlerts > 0 && (
+                <span className="absolute top-0 right-0 w-3 h-3 bg-rose-500 border-2 border-[#020617] rounded-full"></span>
+              )}
+            </button>
+
+            <button 
+              onClick={handleLogout} 
+              className="w-10 h-10 bg-rose-500/10 border border-rose-500/20 text-rose-500 hover:bg-rose-500/20 rounded-xl flex items-center justify-center transition-all active:scale-95"
+              title="Sair da conta"
+            >
+              <LogOut className="w-5 h-5" />
+            </button>
+          </div>
         </div>
       </header>
 
