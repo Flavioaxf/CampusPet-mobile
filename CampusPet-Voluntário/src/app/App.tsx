@@ -1,4 +1,4 @@
-import { RouterProvider } from "react-router";
+import { RouterProvider } from "react-router-dom"; // <-- A correção está aqui!
 import { router } from "./routes";
 import { ThemeProvider } from "./context/ThemeContext";
 

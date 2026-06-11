@@ -1,188 +1,264 @@
-import { useState } from 'react';
-import { Heart, TrendingUp, DollarSign, Users, Shield, ArrowUpRight, ArrowDownRight, Calendar, AlertTriangle, BarChart3 } from 'lucide-react';
-import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
+import { useState, useEffect } from "react";
+import { DollarSign, ArrowUpRight, ArrowDownRight, Heart, TrendingUp, AlertTriangle, Users, ShieldCheck, Loader2 } from "lucide-react";
+import { collection, getDocs } from "firebase/firestore";
+import { db } from "../../lib/firebase";
 
 export function TransparencySection() {
-  const [selectedPeriod, setSelectedPeriod] = useState('Abril/2026');
+  const [loading, setLoading] = useState(true);
+  const [stats, setStats] = useState({
+    totalArrecadado: 0,
+    totalInvestido: 0,
+    saldoEmCaixa: 0,
+    animaisAtendidos: 0,
+    adocoesRealizadas: 0,
+    voluntariosAtivos: 0,
+  });
 
-  // Dados totalmente estáticos para a apresentação
-  const donations = [
-    { donor: 'Ana ***', amount: 'R$ 500,00', date: '15/04/2026', type: 'Pix' },
-    { donor: 'Doador Anônimo', amount: 'R$ 1.200,00', date: '12/04/2026', type: 'Cartão' },
-    { donor: 'Carlos ***', amount: 'R$ 250,00', date: '10/04/2026', type: 'Pix' },
-    { donor: 'Doador Anônimo', amount: 'R$ 800,00', date: '08/04/2026', type: 'Boleto' },
-    { donor: 'Maria ***', amount: 'R$ 350,00', date: '05/04/2026', type: 'Dinheiro' }
-  ];
+  const [recentDonations, setRecentDonations] = useState<any[]>([]);
+  const [expensesByCategory, setExpensesByCategory] = useState<any[]>([]);
 
-  const expenses = [
-    { description: 'Compra de Ração FinaFarina', amount: 'R$ 4.200,00', date: '14/04/2026', status: 'Pago' },
-    { description: 'Cirurgia Ortopédica - Thor', amount: 'R$ 1.800,00', date: '11/04/2026', status: 'Pago' },
-    { description: 'Medicamentos VetCentral', amount: 'R$ 950,00', date: '09/04/2026', status: 'Pago' },
-    { description: 'Reparo Bebedouro Setor IV', amount: 'R$ 320,00', date: '06/04/2026', status: 'Pago' }
-  ];
+  useEffect(() => {
+    const fetchPortalData = async () => {
+      setLoading(true);
+      try {
+        // 1. Buscar Doações (Total Arrecadado)
+        const snapDoacoes = await getDocs(collection(db, 'doacoes'));
+        let arrecadado = 0;
+        const doacoesList: any[] = [];
+        
+        snapDoacoes.forEach(doc => {
+          const d = doc.data();
+          arrecadado += Number(d.value) || 0;
+          doacoesList.push({ id: doc.id, ...d });
+        });
 
-  const expenseData = [
-    { category: 'Alimentação', amount: 18500 },
-    { category: 'Veterinário', amount: 15200 },
-    { category: 'Castrações', amount: 12800 },
-    { category: 'Infraestrutura', amount: 6340 }
-  ];
+        // Ordenar doações por data e pegar as mais recentes
+        doacoesList.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+        setRecentDonations(doacoesList);
 
-  const stats = [
-    { icon: Heart, value: '247', label: 'Animais Atendidos', color: 'bg-rose-600/10 border-rose-500/30 text-rose-400' },
-    { icon: TrendingUp, value: '127', label: 'Adoções Realizadas', color: 'bg-emerald-600/10 border-emerald-500/30 text-emerald-400' },
-    { icon: AlertTriangle, value: '84', label: 'Ocorrências Resolvidas', color: 'bg-amber-600/10 border-amber-500/30 text-amber-400' },
-    { icon: Users, value: '18', label: 'Voluntários Ativos', color: 'bg-purple-600/10 border-purple-500/30 text-purple-400' }
-  ];
+        // 2. Buscar Despesas (Total Investido e Categorias)
+        const snapDespesas = await getDocs(collection(db, 'despesas'));
+        let investido = 0;
+        const categoriasMap: Record<string, number> = {};
+
+        snapDespesas.forEach(doc => {
+          const d = doc.data();
+          const valor = Number(d.value) || 0;
+          investido += valor;
+          
+          const cat = d.category || "Outros";
+          categoriasMap[cat] = (categoriasMap[cat] || 0) + valor;
+        });
+
+        // Transformar o mapa de categorias num array para o gráfico
+        const despesasGrafico = Object.entries(categoriasMap).map(([name, value]) => ({
+          name, value
+        })).sort((a, b) => b.value - a.value); // Ordena do maior para o menor gasto
+        
+        setExpensesByCategory(despesasGrafico);
+
+        // 3. Buscar Animais (Atendidos e Adoções)
+        const snapAnimais = await getDocs(collection(db, 'animais'));
+        const totalAnimais = snapAnimais.size;
+        let adocoes = 0;
+        snapAnimais.forEach(doc => {
+          if (doc.data().status === "Adotado") adocoes++;
+        });
+
+        // 4. Buscar Voluntários Ativos
+        const snapVoluntarios = await getDocs(collection(db, 'voluntarios'));
+        let ativos = 0;
+        snapVoluntarios.forEach(doc => {
+          if (doc.data().status === "Ativo") ativos++;
+        });
+
+        // Atualizar todos os estados
+        setStats({
+          totalArrecadado: arrecadado,
+          totalInvestido: investido,
+          saldoEmCaixa: arrecadado - investido,
+          animaisAtendidos: totalAnimais,
+          adocoesRealizadas: adocoes,
+          voluntariosAtivos: ativos
+        });
+
+      } catch (error) {
+        console.error("Erro ao carregar dados do portal:", error);
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    fetchPortalData();
+  }, []);
+
+  // Função para formatar moeda
+  const formatCurrency = (value: number) => `R$ ${value.toFixed(2).replace('.', ',')}`;
+
+  // Função para aplicar máscara de privacidade no nome do doador (LGPD)
+  const maskDonorName = (name: string) => {
+    if (!name || name === "Anónimo" || name.toLowerCase().includes("anônimo")) return "Doador Anónimo";
+    const parts = name.split(" ");
+    return `${parts[0]} ***`; // Exibe apenas o primeiro nome e esconde o sobrenome
+  };
 
   return (
-    <section id="transparency" className="py-24 bg-slate-900 border-t border-white/10 relative">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        
-        <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 mb-16">
-          <div>
-            <div className="inline-flex items-center gap-2 bg-blue-600/10 border border-blue-500/20 px-4 py-1.5 rounded-full text-blue-400 font-semibold mb-4 text-sm">
-              <BarChart3 className="w-4 h-4" /> 
-              Prestação de Contas Pública
-            </div>
-            <h2 className="text-4xl font-black text-white mb-2 tracking-tighter">Portal da Transparência</h2>
-            <p className="text-slate-400 max-w-2xl text-base">Confira como os recursos e doações são aplicados de forma ética.</p>
-          </div>
+    <div className="min-h-screen bg-[#020617] text-white py-16 px-6 relative overflow-hidden">
+      {/* Elementos Decorativos de Fundo */}
+      <div className="absolute top-[-10%] left-[-10%] w-96 h-96 bg-blue-600/10 rounded-full blur-[120px] pointer-events-none"></div>
+      <div className="absolute bottom-[-10%] right-[-10%] w-96 h-96 bg-emerald-600/10 rounded-full blur-[120px] pointer-events-none"></div>
 
-          <div className="flex items-center gap-3 bg-slate-950 p-2 rounded-2xl border border-white/10 shrink-0 self-start md:self-end">
-            <Calendar className="w-4 h-4 text-slate-500 ml-2" />
-            <select
-              value={selectedPeriod}
-              onChange={(e) => setSelectedPeriod(e.target.value)}
-              className="bg-transparent text-sm font-bold text-white outline-none pr-4 cursor-pointer"
-            >
-              <option value="Abril/2026" className="bg-slate-950">Abril / 2026 (Atual)</option>
-              <option value="Março/2026" className="bg-slate-950">Março / 2026</option>
+      <div className="max-w-7xl mx-auto relative z-10 space-y-10">
+        
+        {/* CABEÇALHO */}
+        <div>
+          <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-blue-500/10 border border-blue-500/20 text-blue-400 text-xs font-bold mb-4">
+            <TrendingUp className="w-4 h-4" /> Prestação de Contas Pública
+          </div>
+          <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+            <div>
+              <h1 className="text-4xl md:text-5xl font-black tracking-tight mb-2">Portal da Transparência</h1>
+              <p className="text-slate-400 text-lg">Confira como os recursos e doações são aplicados de forma ética.</p>
+            </div>
+            <select className="bg-slate-900 border border-white/10 text-white px-4 py-2.5 rounded-xl outline-none focus:border-blue-500">
+              <option>Período Total</option>
             </select>
           </div>
         </div>
 
-        <div className="bg-gradient-to-br from-slate-950 to-slate-900 border border-white/10 rounded-3xl p-6 md:p-8 grid grid-cols-1 sm:grid-cols-3 gap-6 mb-12 shadow-2xl relative overflow-hidden">
-          <div className="absolute inset-0 bg-blue-500/5 blur-3xl pointer-events-none"></div>
-          
-          <div className="flex items-center gap-4 border-b sm:border-b-0 sm:border-r border-white/5 pb-4 sm:pb-0 pr-4">
-            <div className="w-12 h-12 rounded-xl bg-emerald-500/10 flex items-center justify-center text-emerald-400 shrink-0">
-              <ArrowUpRight className="w-6 h-6" />
-            </div>
-            <div>
-              <span className="block text-xs font-bold text-slate-500 uppercase tracking-wider">Total Arrecadado</span>
-              <span className="text-2xl font-black text-white">R$ 52.840,00</span>
-            </div>
+        {loading ? (
+          <div className="flex flex-col items-center justify-center py-32">
+            <Loader2 className="w-12 h-12 text-blue-500 animate-spin mb-4" />
+            <p className="text-slate-400 font-medium animate-pulse">A sincronizar dados públicos...</p>
           </div>
-
-          <div className="flex items-center gap-4 border-b sm:border-b-0 sm:border-r border-white/5 pb-4 sm:pb-0 pr-4">
-            <div className="w-12 h-12 rounded-xl bg-rose-500/10 flex items-center justify-center text-rose-400 shrink-0">
-              <ArrowDownRight className="w-6 h-6" />
-            </div>
-            <div>
-              <span className="block text-xs font-bold text-slate-500 uppercase tracking-wider">Total Investido</span>
-              <span className="text-2xl font-black text-white">R$ 52.340,00</span>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-4 pt-2 sm:pt-0">
-            <div className="w-12 h-12 rounded-xl bg-blue-500/10 flex items-center justify-center text-blue-400 shrink-0">
-              <DollarSign className="w-6 h-6" />
-            </div>
-            <div>
-              <span className="block text-xs font-bold text-slate-500 uppercase tracking-wider">Saldo em Caixa</span>
-              <span className="text-2xl font-black text-blue-400">R$ 500,00</span>
-            </div>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6 mb-12">
-          {stats.map((stat) => (
-            <div key={stat.label} className={`${stat.color} bg-slate-950/40 backdrop-blur-md border p-6 rounded-2xl hover:scale-105 transition-transform duration-300 flex flex-col justify-between h-36 shadow-lg`}>
-              <div className="flex items-center justify-between w-full">
-                <span className="text-sm font-bold text-slate-400">{stat.label}</span>
-                <stat.icon className="w-5 h-5 opacity-80" />
-              </div>
-              <div className="text-4xl font-black tracking-tight text-white">{stat.value}</div>
-            </div>
-          ))}
-        </div>
-
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 mb-8">
-          <div className="lg:col-span-7 bg-slate-950/40 backdrop-blur-md border border-white/10 p-6 md:p-8 rounded-3xl shadow-xl flex flex-col justify-between">
-            <div>
-              <h3 className="text-xl font-bold text-white mb-2">Distribuição de Gastos</h3>
-            </div>
-            <div className="w-full h-[300px]">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={expenseData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
-                  <XAxis dataKey="category" stroke="#64748b" fontSize={12} fontWeight="bold" />
-                  <YAxis stroke="#64748b" fontSize={12} />
-                  <Tooltip contentStyle={{ backgroundColor: '#020617', border: '1px solid rgba(255,255,255,0.1)', borderRadius: '16px', color: '#fff' }} />
-                  <Bar dataKey="amount" fill="#3b82f6" radius={[8, 8, 0, 0]} maxBarSize={50} />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-          </div>
-
-          <div className="lg:col-span-5 bg-slate-950/40 backdrop-blur-md border border-white/10 p-6 md:p-8 rounded-3xl shadow-xl flex flex-col justify-between">
-            <div className="flex items-center justify-between mb-2">
-              <h3 className="text-xl font-bold text-white">Doações Recentes</h3>
-              <div className="flex items-center gap-1.5 bg-blue-500/10 px-2.5 py-1 rounded-full border border-blue-500/20">
-                <Shield className="w-3.5 h-3.5 text-blue-400" />
-                <span className="text-[10px] text-blue-300 font-black tracking-wider uppercase">LGPD</span>
-              </div>
-            </div>
-            <div className="space-y-3 max-h-[290px] overflow-y-auto pr-1 scrollbar-hide">
-              {donations.map((donation, index) => (
-                <div key={index} className="bg-white/5 p-4 rounded-xl border border-white/5 flex items-center justify-between">
+        ) : (
+          <>
+            {/* CARDS FINANCEIROS */}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+              <div className="bg-slate-900/50 backdrop-blur-xl border border-white/5 rounded-3xl p-6 relative overflow-hidden group hover:border-white/10 transition-colors">
+                <div className="flex items-center gap-4 mb-4">
+                  <div className="w-12 h-12 rounded-xl bg-emerald-500/10 text-emerald-400 flex items-center justify-center"><ArrowUpRight className="w-6 h-6" /></div>
                   <div>
-                    <span className="text-sm font-bold text-white block mb-0.5">{donation.donor}</span>
-                    <span className="text-[11px] text-slate-500 font-medium">{donation.date} • {donation.type}</span>
+                    <p className="text-[10px] font-black text-slate-500 uppercase tracking-widest">Total Arrecadado</p>
+                    <h3 className="text-3xl font-black text-white">{formatCurrency(stats.totalArrecadado)}</h3>
                   </div>
-                  <span className="text-sm font-black text-emerald-400">{donation.amount}</span>
                 </div>
-              ))}
+              </div>
+
+              <div className="bg-slate-900/50 backdrop-blur-xl border border-white/5 rounded-3xl p-6 relative overflow-hidden group hover:border-white/10 transition-colors">
+                <div className="flex items-center gap-4 mb-4">
+                  <div className="w-12 h-12 rounded-xl bg-rose-500/10 text-rose-400 flex items-center justify-center"><ArrowDownRight className="w-6 h-6" /></div>
+                  <div>
+                    <p className="text-[10px] font-black text-slate-500 uppercase tracking-widest">Total Investido</p>
+                    <h3 className="text-3xl font-black text-white">{formatCurrency(stats.totalInvestido)}</h3>
+                  </div>
+                </div>
+              </div>
+
+              <div className="bg-blue-600/10 backdrop-blur-xl border border-blue-500/20 rounded-3xl p-6 relative overflow-hidden">
+                <div className="flex items-center gap-4 mb-4">
+                  <div className="w-12 h-12 rounded-xl bg-blue-500/20 text-blue-400 flex items-center justify-center"><DollarSign className="w-6 h-6" /></div>
+                  <div>
+                    <p className="text-[10px] font-black text-blue-400/80 uppercase tracking-widest">Saldo em Caixa</p>
+                    <h3 className="text-3xl font-black text-blue-400">{formatCurrency(stats.saldoEmCaixa)}</h3>
+                  </div>
+                </div>
+              </div>
             </div>
-          </div>
-        </div>
 
-        <div className="bg-slate-950/40 backdrop-blur-md border border-white/10 p-6 md:p-8 rounded-3xl shadow-xl">
-          <div className="mb-6">
-            <h3 className="text-xl font-bold text-white mb-1">Livro Diário de Saídas</h3>
-            <p className="text-xs text-slate-400">Detalhamento de despesas liquidadas pela coordenação.</p>
-          </div>
-          
-          <div className="overflow-x-auto pb-4 scrollbar-hide">
-            <table className="w-full text-left text-sm border-collapse min-w-[600px]">
-              <thead>
-                <tr className="border-b border-white/10 text-slate-400 font-bold">
-                  <th className="pb-4 whitespace-nowrap pr-4">Descrição do Lançamento</th>
-                  <th className="pb-4 text-center whitespace-nowrap px-4">Data</th>
-                  <th className="pb-4 text-center whitespace-nowrap px-4">Status</th>
-                  <th className="pb-4 text-right whitespace-nowrap pl-4">Valor Pago</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-white/5 text-slate-300">
-                {expenses.map((expense, idx) => (
-                  <tr key={idx} className="hover:bg-white/5 transition-colors group">
-                    <td className="py-4 font-medium text-white whitespace-nowrap pr-4">{expense.description}</td>
-                    <td className="py-4 text-center text-xs text-slate-400 whitespace-nowrap px-4">{expense.date}</td>
-                    <td className="py-4 text-center whitespace-nowrap px-4">
-                      <span className="inline-block px-2.5 py-0.5 rounded-full text-[10px] font-black bg-blue-500/10 text-blue-400 border border-blue-500/20 uppercase">
-                        {expense.status}
-                      </span>
-                    </td>
-                    <td className="py-4 text-right font-black text-rose-400 whitespace-nowrap pl-4">{expense.amount}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+            {/* CARDS DE IMPACTO (Métricas Menores) */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-6">
+              <div className="bg-slate-900/50 backdrop-blur-md border border-rose-500/10 rounded-2xl p-5">
+                <div className="flex justify-between items-start mb-2">
+                  <span className="text-xs font-bold text-slate-400">Animais Atendidos</span>
+                  <Heart className="w-4 h-4 text-rose-500" />
+                </div>
+                <p className="text-3xl font-black text-white">{stats.animaisAtendidos}</p>
+              </div>
 
-        </div>
+              <div className="bg-slate-900/50 backdrop-blur-md border border-emerald-500/10 rounded-2xl p-5">
+                <div className="flex justify-between items-start mb-2">
+                  <span className="text-xs font-bold text-slate-400">Adoções Realizadas</span>
+                  <TrendingUp className="w-4 h-4 text-emerald-500" />
+                </div>
+                <p className="text-3xl font-black text-white">{stats.adocoesRealizadas}</p>
+              </div>
+
+              <div className="bg-slate-900/50 backdrop-blur-md border border-amber-500/10 rounded-2xl p-5">
+                <div className="flex justify-between items-start mb-2">
+                  <span className="text-xs font-bold text-slate-400">Ocorrências Solucionadas</span>
+                  <AlertTriangle className="w-4 h-4 text-amber-500" />
+                </div>
+                <p className="text-3xl font-black text-white">84</p> {/* Dado estático ou pode ser atualizado se tiver essa tabela */}
+              </div>
+
+              <div className="bg-slate-900/50 backdrop-blur-md border border-purple-500/10 rounded-2xl p-5">
+                <div className="flex justify-between items-start mb-2">
+                  <span className="text-xs font-bold text-slate-400">Voluntários Ativos</span>
+                  <Users className="w-4 h-4 text-purple-500" />
+                </div>
+                <p className="text-3xl font-black text-white">{stats.voluntariosAtivos}</p>
+              </div>
+            </div>
+
+            {/* SEÇÃO INFERIOR: GRÁFICO E LISTA */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              
+              {/* Gráfico de Despesas (Simulado com Barras CSS Baseado em Dados Reais) */}
+              <div className="bg-slate-900/50 backdrop-blur-xl border border-white/5 rounded-3xl p-8">
+                <h3 className="text-xl font-bold text-white mb-6">Distribuição de Gastos</h3>
+                <div className="h-64 flex items-end gap-4">
+                  {expensesByCategory.length === 0 ? (
+                    <div className="w-full h-full flex items-center justify-center text-sm text-slate-500">Sem gastos registados.</div>
+                  ) : (
+                    expensesByCategory.slice(0, 4).map((item, idx) => {
+                      const maxVal = expensesByCategory[0].value;
+                      const heightPercent = Math.max((item.value / maxVal) * 100, 10); // Min height 10%
+                      return (
+                        <div key={idx} className="flex-1 flex flex-col items-center justify-end gap-3 h-full group">
+                          <span className="text-xs font-bold text-slate-400 opacity-0 group-hover:opacity-100 transition-opacity">R$ {item.value}</span>
+                          <div 
+                            style={{ height: `${heightPercent}%` }} 
+                            className="w-full bg-blue-500/80 hover:bg-blue-400 rounded-t-lg transition-all"
+                          ></div>
+                          <span className="text-[10px] font-bold text-slate-500 text-center truncate w-full px-1">{item.name}</span>
+                        </div>
+                      )
+                    })
+                  )}
+                </div>
+              </div>
+
+              {/* Lista de Doações Recentes */}
+              <div className="bg-slate-900/50 backdrop-blur-xl border border-white/5 rounded-3xl p-8 flex flex-col">
+                <div className="flex items-center justify-between mb-6">
+                  <h3 className="text-xl font-bold text-white">Doações Recentes</h3>
+                  <span className="flex items-center gap-1.5 px-2.5 py-1 bg-blue-500/10 text-blue-400 border border-blue-500/20 rounded-md text-[10px] font-black uppercase tracking-widest">
+                    <ShieldCheck className="w-3.5 h-3.5" /> Proteção LGPD
+                  </span>
+                </div>
+                
+                <div className="flex-1 overflow-y-auto pr-2 space-y-3 max-h-72 custom-scrollbar">
+                  {recentDonations.length === 0 ? (
+                    <div className="text-center py-10 text-slate-500">Nenhuma doação recente encontrada.</div>
+                  ) : (
+                    recentDonations.map((donation, idx) => (
+                      <div key={idx} className="flex items-center justify-between p-4 bg-slate-950/50 border border-white/5 rounded-xl">
+                        <div>
+                          <p className="font-bold text-white">{maskDonorName(donation.donor)}</p>
+                          <p className="text-xs text-slate-500 mt-1">{donation.date.split('-').reverse().join('/')} • {donation.method}</p>
+                        </div>
+                        <span className="font-black text-emerald-400">{formatCurrency(donation.value)}</span>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+
+            </div>
+          </>
+        )}
       </div>
-    </section>
+    </div>
   );
 }

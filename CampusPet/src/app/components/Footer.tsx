@@ -123,12 +123,20 @@ export function Footer() {
           <p className="text-slate-500 text-xs">
             &copy; 2026 <span className="text-slate-300 font-bold">CampusPet - UERN</span>. Todos os direitos reservados.
           </p>
-          <div className="flex items-center gap-2">
-            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-            <p className="text-[10px] text-slate-500 uppercase font-black tracking-widest">
+          
+          {/* BOTÃO SECRETO PARA O MÓDULO ADMINISTRATIVO */}
+          <a 
+            href="http://localhost:5173/login" 
+            target="_blank" 
+            rel="noopener noreferrer"
+            className="flex items-center gap-2 group cursor-pointer"
+            title="Acesso Reservado à Equipe"
+          >
+            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse group-hover:bg-blue-500 transition-colors"></span>
+            <p className="text-[10px] text-slate-500 uppercase font-black tracking-widest group-hover:text-blue-400 transition-colors">
               Projeto de Extensão Natal/RN
             </p>
-          </div>
+          </a>
         </div>
       </div>
     </footer>

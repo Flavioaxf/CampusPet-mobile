@@ -1,4 +1,4 @@
-import { Outlet, useLocation, useNavigate } from "react-router";
+import { Outlet, useLocation, useNavigate } from "react-router-dom"; // <-- Correção aqui
 import { Home, PawPrint, Clipboard, Bell } from "lucide-react";
 
 export function Root() {

@@ -49,40 +49,45 @@ export function Layout({ children }: { children: React.ReactNode }) {
   const navigate = useNavigate();
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   
-  // Estado para armazenar os dados dinâmicos do utilizador logado
   const [userData, setUserData] = useState({
     name: "Carregando...",
     role: "Aguarde",
     initials: "..."
   });
 
-  // Fecha o menu mobile automaticamente ao clicar num link
   const handleNavigate = () => setIsMobileMenuOpen(false);
 
-  // Monitoriza quem está logado e busca os dados reais no banco
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
       if (user) {
+        // Fallback robusto puxando do Auth caso o Firestore falhe
         let userName = user.displayName || user.email?.split('@')[0] || "Usuário";
-        let userRole = "Administrador";
+        let userRole = "Administrador (Auth)"; 
         let initials = "CP";
 
-        try {
-          // Procura na coleção de voluntários quem tem este e-mail
-          const q = query(collection(db, "voluntarios"), where("email", "==", user.email));
-          const querySnapshot = await getDocs(q);
-          
-          if (!querySnapshot.empty) {
-            const docData = querySnapshot.docs[0].data();
-            userName = docData.name;
-            userRole = docData.role || "Colaborador";
+        if (user.email) {
+          try {
+            // Normaliza o e-mail para minúsculas e remove espaços para a busca
+            const cleanEmail = user.email.toLowerCase().trim();
+            
+            const q = query(
+              collection(db, "voluntarios"), 
+              where("email", "==", cleanEmail)
+            );
+            const querySnapshot = await getDocs(q);
+            
+            if (!querySnapshot.empty) {
+              const docData = querySnapshot.docs[0].data();
+              userName = docData.name;
+              userRole = docData.role || "Colaborador";
+            }
+          } catch (error) {
+            console.error("Erro ao buscar dados do usuário no Firestore:", error);
           }
-        } catch (error) {
-          console.error("Erro ao buscar dados do usuário:", error);
         }
 
-        // Gera as iniciais do nome (ex: Flavio Silva -> FS)
-        const nameParts = userName.split(" ");
+        // Geração dinâmica de iniciais baseado no nome real encontrado
+        const nameParts = userName.trim().split(/\s+/);
         if (nameParts.length >= 2) {
           initials = (nameParts[0][0] + nameParts[nameParts.length - 1][0]).toUpperCase();
         } else {
@@ -91,7 +96,6 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
         setUserData({ name: userName, role: userRole, initials });
       } else {
-        // Se não houver sessão ativa, expulsa para a tela de login
         navigate("/login");
       }
     });
@@ -99,7 +103,6 @@ export function Layout({ children }: { children: React.ReactNode }) {
     return () => unsubscribe();
   }, [navigate]);
 
-  // Função para desconectar do sistema
   const handleLogout = async () => {
     try {
       await signOut(auth);
@@ -114,7 +117,6 @@ export function Layout({ children }: { children: React.ReactNode }) {
       
       {/* --- SIDEBAR DESKTOP --- */}
       <aside className="hidden lg:flex flex-col w-64 fixed inset-y-0 border-r border-white/5 bg-[#0a0f1c] z-50">
-        
         <div className="h-20 flex items-center px-6 border-b border-white/5 shrink-0">
           <Link to="/" className="flex items-center gap-3">
             <div className="w-8 h-8 rounded-lg bg-blue-600 flex items-center justify-center text-white shadow-[0_0_15px_rgba(37,99,235,0.4)]">
@@ -157,7 +159,6 @@ export function Layout({ children }: { children: React.ReactNode }) {
           ))}
         </nav>
 
-        {/* RODAPÉ DO UTILIZADOR (Desktop) */}
         <div className="p-4 border-t border-white/5 shrink-0">
           <div className="flex items-center justify-between p-3 rounded-xl bg-slate-950/50 border border-white/5 mb-2">
             <div className="flex items-center gap-3 min-w-0">
@@ -179,7 +180,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
         </div>
       </aside>
 
-      {/* --- MENU MOBILE (Drawer) --- */}
+      {/* --- MENU MOBILE --- */}
       <AnimatePresence>
         {isMobileMenuOpen && (
           <>
@@ -223,7 +224,6 @@ export function Layout({ children }: { children: React.ReactNode }) {
                 ))}
               </nav>
 
-              {/* RODAPÉ DO UTILIZADOR (Mobile) */}
               <div className="p-5 border-t border-white/5 shrink-0 bg-slate-950/50">
                 <div className="flex items-center gap-3 mb-4">
                   <div className="w-10 h-10 rounded-full bg-blue-600 flex items-center justify-center text-white font-bold text-sm shrink-0">
@@ -248,9 +248,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
       {/* --- ÁREA PRINCIPAL --- */}
       <main className="flex-1 flex flex-col lg:ml-64 min-w-0 h-screen overflow-hidden">
-        
         <header className="h-20 flex items-center justify-between px-6 lg:px-10 border-b border-white/5 shrink-0 bg-[#020617]/80 backdrop-blur-md z-40 sticky top-0">
-          
           <div className="flex items-center gap-4 lg:hidden">
             <button onClick={() => setIsMobileMenuOpen(true)} className="p-2.5 bg-slate-900 border border-white/10 rounded-xl text-slate-400 hover:text-white transition-colors">
               <Menu className="w-5 h-5" />
@@ -267,7 +265,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
             <div className="px-3 py-1.5 bg-blue-500/10 border border-blue-500/20 rounded-full flex items-center gap-2">
               <div className="w-2 h-2 rounded-full bg-blue-500 animate-pulse"></div>
               <span className="text-[10px] sm:text-xs font-bold text-blue-400 uppercase tracking-widest hidden sm:inline-block">
-                Modo: {userData.role.split(' ')[0]}
+                Cargo: {userData.role}
               </span>
             </div>
           </div>

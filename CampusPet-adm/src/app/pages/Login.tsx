@@ -1,9 +1,10 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { PawPrint, Mail, Lock, LogIn, Loader2, AlertTriangle, ShieldAlert, KeyRound, CheckCircle2 } from "lucide-react";
-import { signInWithEmailAndPassword, updatePassword } from "firebase/auth";
+import { signInWithEmailAndPassword, updatePassword, signOut } from "firebase/auth";
 import { collection, query, where, getDocs, updateDoc, doc } from "firebase/firestore";
 import { auth, db } from "../../lib/firebase";
+import { motion } from "motion/react";
 
 export function Login() {
   const navigate = useNavigate();
@@ -12,11 +13,23 @@ export function Login() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Estados do Fluxo de Troca de Senha Obrigatória
   const [isForcePasswordMode, setIsForcePasswordMode] = useState(false);
   const [newPassword, setNewPassword] = useState("");
   const [confirmNewPassword, setConfirmNewPassword] = useState("");
   const [volunteerDocId, setVolunteerDocId] = useState<string | null>(null);
+
+  // --- GERADOR DE BACKGROUND PROFISSIONAL (Puro Código) ---
+  // Gera 20 ícones vetoriais com posições e velocidades aleatórias calculadas no arranque
+  const [backgroundPaws] = useState(() => 
+    Array.from({ length: 20 }).map((_, i) => ({
+      id: i,
+      size: Math.floor(Math.random() * 30) + 15, // Tamanho entre 15 e 45px
+      left: `${Math.random() * 100}%`,           // Posição horizontal aleatória
+      duration: Math.random() * 25 + 20,         // Velocidade super lenta (20 a 45 seg)
+      delay: Math.random() * -30,                // Delay negativo para já começarem espalhados
+      opacity: Math.random() * 0.05 + 0.02       // Opacidade entre 2% e 7% (MUITO subtil)
+    }))
+  );
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -24,20 +37,24 @@ export function Login() {
     setError(null);
 
     try {
-      // 1. Tenta fazer a autenticação bruta
       const userCredential = await signInWithEmailAndPassword(auth, email, password);
       const user = userCredential.user;
 
-      // 2. Procura no banco se ele precisa resetar a senha provisória
-      const q = query(collection(db, "voluntarios"), where("email", "==", user.email));
+      const q = query(collection(db, "voluntarios"), where("email", "==", user.email?.toLowerCase().trim()));
       const querySnapshot = await getDocs(q);
 
       if (!querySnapshot.empty) {
         const volunteerDoc = querySnapshot.docs[0];
         const data = volunteerDoc.data();
 
+        if (data.role === "Tratador / Cuidador") {
+          await signOut(auth);
+          setError("Acesso negado. Este painel é exclusivo para Gestão. Por favor, utilize a aplicação mobile.");
+          setLoading(false);
+          return;
+        }
+
         if (data.mustChangePassword) {
-          // Intercepta e ativa o formulário de reset obrigatório
           setVolunteerDocId(volunteerDoc.id);
           setIsForcePasswordMode(true);
           setLoading(false);
@@ -48,7 +65,7 @@ export function Login() {
       navigate("/");
     } catch (err: any) {
       console.error(err);
-      setError("E-mail ou senha incorretos. Verifique suas credenciais institucionais.");
+      setError("E-mail ou senha incorretos. Verifique as suas credenciais institucionais.");
       setLoading(false);
     }
   };
@@ -71,15 +88,10 @@ export function Login() {
     try {
       const user = auth.currentUser;
       if (user && volunteerDocId) {
-        // 1. Atualiza a senha no motor de autenticação do Firebase
         await updatePassword(user, newPassword);
-
-        // 2. Remove a flag do Firestore para liberar futuros logins normais
         await updateDoc(doc(db, "voluntarios", volunteerDocId), {
           mustChangePassword: false
         });
-
-        // 3. Libera o acesso para entrar no sistema
         navigate("/");
       }
     } catch (err: any) {
@@ -92,59 +104,94 @@ export function Login() {
 
   return (
     <div className="min-h-screen bg-[#020617] flex items-center justify-center p-4 relative overflow-hidden">
-      <div className="absolute top-[-10%] left-[-10%] w-96 h-96 bg-blue-600/20 rounded-full blur-[120px] pointer-events-none"></div>
-      <div className="absolute bottom-[-10%] right-[-10%] w-96 h-96 bg-emerald-600/10 rounded-full blur-[120px] pointer-events-none"></div>
+      
+      {/* --- ANIMAÇÃO DE FUNDO VETORIAL --- */}
+      <div className="absolute inset-0 z-0 pointer-events-none overflow-hidden">
+        {backgroundPaws.map((paw) => (
+          <motion.div
+            key={paw.id}
+            className="absolute bottom-[-100px] text-blue-300"
+            style={{ left: paw.left, opacity: paw.opacity }}
+            animate={{
+              y: ["0vh", "-120vh"],
+              rotate: [0, 180]
+            }}
+            transition={{
+              duration: paw.duration,
+              repeat: Infinity,
+              ease: "linear",
+              delay: paw.delay
+            }}
+          >
+            <PawPrint size={paw.size} />
+          </motion.div>
+        ))}
+      </div>
 
-      <div className="w-full max-w-md z-10">
-        
-        <div className="flex flex-col items-center mb-8">
-          <div className="w-16 h-16 rounded-2xl bg-blue-600 flex items-center justify-center text-white mb-4 shadow-[0_0_30px_rgba(37,99,235,0.3)]">
-            <PawPrint className="w-8 h-8" />
+      {/* Globos de luz desfocados (Identidade Visual) */}
+      <div className="absolute top-[-10%] left-[-10%] w-96 h-96 bg-blue-600/20 rounded-full blur-[120px] pointer-events-none z-0"></div>
+      <div className="absolute bottom-[-10%] right-[-10%] w-96 h-96 bg-emerald-600/10 rounded-full blur-[120px] pointer-events-none z-0"></div>
+
+      <div className="w-full max-w-md z-10 relative">
+        <motion.div 
+          initial={{ opacity: 0, y: -20 }} 
+          animate={{ opacity: 1, y: 0 }} 
+          transition={{ duration: 0.5 }}
+          className="flex flex-col items-center mb-8"
+        >
+          <div className="w-16 h-16 rounded-2xl bg-blue-600 flex items-center justify-center text-white mb-4 shadow-[0_0_30px_rgba(37,99,235,0.3)] relative overflow-hidden">
+            <div className="absolute inset-0 bg-gradient-to-tr from-transparent to-white/20"></div>
+            <PawPrint className="w-8 h-8 relative z-10" />
           </div>
           <h1 className="text-3xl font-black text-white tracking-tight">CampusPet</h1>
           <p className="text-slate-400 font-medium mt-1">Gestão de Animais • UERN Natal</p>
-        </div>
+        </motion.div>
 
-        <div className="bg-slate-900/60 backdrop-blur-xl border border-white/10 rounded-3xl p-8 shadow-2xl">
-          
+        <motion.div 
+          initial={{ opacity: 0, scale: 0.95 }} 
+          animate={{ opacity: 1, scale: 1 }} 
+          transition={{ duration: 0.5, delay: 0.1 }}
+          className="bg-slate-900/60 backdrop-blur-xl border border-white/10 rounded-3xl p-8 shadow-2xl relative overflow-hidden"
+        >
+          {/* Brilho interno do cartão */}
+          <div className="absolute inset-0 bg-gradient-to-b from-white/[0.02] to-transparent pointer-events-none z-0"></div>
+
           {error && (
-            <div className="mb-6 p-4 bg-rose-500/10 border border-rose-500/20 rounded-xl flex items-start gap-3">
+            <motion.div initial={{ opacity: 0, x: -10 }} animate={{ opacity: 1, x: 0 }} className="mb-6 p-4 bg-rose-500/10 border border-rose-500/20 rounded-xl flex items-start gap-3 relative z-10">
               <AlertTriangle className="w-5 h-5 text-rose-500 shrink-0 mt-0.5" />
               <p className="text-sm font-bold text-rose-400 leading-relaxed">{error}</p>
-            </div>
+            </motion.div>
           )}
 
           {!isForcePasswordMode ? (
-            // FORMULÁRIO 1: LOGIN TRADICIONAL
-            <form onSubmit={handleLogin} className="space-y-5">
+            <form onSubmit={handleLogin} className="space-y-5 relative z-10">
               <div className="space-y-2">
-                <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest ml-1">E-mail</label>
+                <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest ml-1">E-mail Administrativo</label>
                 <div className="relative group">
                   <Mail className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400 group-focus-within:text-blue-400 transition-colors" />
-                  <input required type="email" value={email} onChange={(e) => setEmail(e.target.value)} className="w-full bg-slate-950/50 border border-white/10 rounded-xl pl-12 pr-4 py-3.5 text-white font-medium outline-none focus:border-blue-500 transition-all placeholder:text-slate-600" placeholder="seu-email@uern.br" />
+                  <input required type="email" value={email} onChange={(e) => setEmail(e.target.value)} className="w-full bg-slate-950/50 border border-white/10 rounded-xl pl-12 pr-4 py-3.5 text-white font-medium outline-none focus:border-blue-500 transition-all placeholder:text-slate-600" placeholder="gestor@uern.br" />
                 </div>
               </div>
 
               <div className="space-y-2">
-                <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest ml-1">Senha Provisória</label>
+                <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest ml-1">Senha</label>
                 <div className="relative group">
                   <Lock className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400 group-focus-within:text-blue-400 transition-colors" />
                   <input required type="password" value={password} onChange={(e) => setPassword(e.target.value)} className="w-full bg-slate-950/50 border border-white/10 rounded-xl pl-12 pr-4 py-3.5 text-white font-medium outline-none focus:border-blue-500 transition-all" placeholder="••••••••" />
                 </div>
               </div>
 
-              <button type="submit" disabled={loading} className="w-full mt-2 py-4 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-xl flex items-center justify-center gap-2 shadow-lg transition-all active:scale-95 disabled:opacity-50">
+              <button type="submit" disabled={loading} className="w-full mt-2 py-4 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-xl flex items-center justify-center gap-2 shadow-[0_0_20px_rgba(37,99,235,0.2)] transition-all active:scale-95 disabled:opacity-50">
                 {loading ? <><Loader2 className="w-5 h-5 animate-spin" /> Autenticando...</> : <><LogIn className="w-5 h-5" /> Entrar no Sistema</>}
               </button>
             </form>
           ) : (
-            // FORMULÁRIO 2: INTERCEPÇÃO DE SEGURANÇA (PRIMEIRO ACESSO)
-            <form onSubmit={handleForcePasswordChange} className="space-y-5">
+            <form onSubmit={handleForcePasswordChange} className="space-y-5 relative z-10">
               <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/20 flex gap-3 text-amber-400 mb-2">
                 <ShieldAlert className="w-5 h-5 shrink-0 mt-0.5" />
                 <div>
                   <h4 className="text-sm font-bold">Primeiro Acesso Detetado</h4>
-                  <p className="text-xs text-slate-400 mt-1 leading-relaxed">Por motivos de segurança, você deve substituir a sua senha provisória enviada por e-mail por uma nova senha definitiva.</p>
+                  <p className="text-xs text-slate-400 mt-1 leading-relaxed">Por normas de segurança, deve substituir a sua senha provisória por uma nova senha definitiva.</p>
                 </div>
               </div>
 
@@ -165,11 +212,11 @@ export function Login() {
               </div>
 
               <button type="submit" disabled={loading} className="w-full mt-2 py-4 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-xl flex items-center justify-center gap-2 shadow-lg transition-all active:scale-95 disabled:opacity-50">
-                {loading ? <><Loader2 className="w-5 h-5 animate-spin" /> Atualizando...</> : "Salvar e Aceder ao Painel"}
+                {loading ? <><Loader2 className="w-5 h-5 animate-spin" /> Atualizando...</> : "Salvar e Aceder"}
               </button>
             </form>
           )}
-        </div>
+        </motion.div>
       </div>
     </div>
   );

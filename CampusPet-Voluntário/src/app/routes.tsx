@@ -1,4 +1,4 @@
-import { createBrowserRouter } from "react-router";
+import { createBrowserRouter } from "react-router-dom"; // <-- Correção aqui
 import { Root } from "./components/Root";
 import { Login } from "./components/Login";
 import { Home } from "./components/Home";
