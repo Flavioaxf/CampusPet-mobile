@@ -9,7 +9,6 @@ import { db, auth } from "../../lib/firebase";
 import { MapContainer, TileLayer, Marker, useMapEvents } from "react-leaflet";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
-import { OcorrenciaService } from "@campuspet/core";
 
 // --- COORDENADAS PRECISAS UERN NATAL (CAMPUS POTENGI) ---
 const CENTER_MAP: [number, number] = [-5.75465, -35.23960];
@@ -83,7 +82,7 @@ export function ReportOccurrence() {
 
       const coords = markerPos ? { lat: markerPos[0], lng: markerPos[1] } : null;
 
-      // 1. Grava na coleção "denuncias" (para compatibilidade com dashboards legados)
+      // Grava na coleção "denuncias" nativamente com o Firebase (Compatível com o Home e Admin)
       await addDoc(collection(db, "denuncias"), {
         localizacao: formData.localizacao,
         descricao: `[${formData.tipo}] - Animal: ${animalName}. ${formData.descricao}`,
@@ -91,20 +90,8 @@ export function ReportOccurrence() {
         status: "Pendente",
         author: userName,
         animalId: formData.animalId || null,
-        coordenadas: coords
-      });
-
-      // 2. Grava na coleção "ocorrencias" usando o OcorrenciaService
-      const service = new OcorrenciaService(db);
-      await service.reportarOcorrencia({
-        localizacao: formData.localizacao,
-        descricao: formData.descricao,
-        tipo: formData.tipo,
-        data: new Date().toISOString(),
-        status: "PENDENTE",
-        author: userName,
-        animalId: formData.animalId || null,
-        coordenadas: coords
+        coordenadas: coords,
+        position: markerPos ? [markerPos[0], markerPos[1]] : null // Array simples para facilitar leitura no mapa Leaflet
       });
 
       setIsSuccess(true);

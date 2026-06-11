@@ -1,6 +1,6 @@
 import { Routes, Route } from "react-router-dom";
 import { Layout } from "./components/Layout";
-import { Login } from "./pages/Login"; // <-- IMPORTA A TELA DE LOGIN
+import { Login } from "./pages/Login";
 import { Dashboard } from "./pages/Dashboard";
 import { FieldMap } from "./pages/FieldMap";
 import { Volunteers } from "./pages/Volunteers";
@@ -9,19 +9,24 @@ import { Reports } from "./pages/Reports";
 import { AnimalList } from "./pages/AnimalList";
 import { Donations } from "./pages/Donations";
 import { Expenses } from "./pages/Expenses";
+import { MedicalRecord } from "./pages/MedicalRecord"; // <-- Importação do prontuário
 
 export function AppRoutes() {
   return (
     <Routes>
-      {/* Rota isolada de Login (Sem o Layout do Menu) */}
+      {/* Rota isolada de Login */}
       <Route path="/login" element={<Login />} />
 
-      {/* Rota "Coringa" (/*) que agrupa as telas internas dentro do Layout */}
+      {/* Rota principal com o Layout do Menu */}
       <Route path="/*" element={
         <Layout>
           <Routes>
             <Route path="/" element={<Dashboard />} />
             <Route path="/animais" element={<AnimalList />} />
+            
+            {/* Rota dinâmica para o prontuário de cada pet */}
+            <Route path="/animais/:id" element={<MedicalRecord />} />
+            
             <Route path="/adocao" element={<AnimalList />} />
             <Route path="/mapa" element={<FieldMap />} />
             <Route path="/doacoes" element={<Donations />} />

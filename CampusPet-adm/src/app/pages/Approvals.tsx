@@ -3,7 +3,7 @@ import { GlassCard } from "../components/GlassCard";
 import { 
   Check, X, Loader2, User, Clock, ArrowRight, 
   FileText, Scale, Activity, MapPin, AlertTriangle, 
-  CheckCircle2, XCircle, Map 
+  CheckCircle2, XCircle, Map, PawPrint 
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { collection, doc, updateDoc, deleteDoc, onSnapshot, query, where, addDoc } from "firebase/firestore";
@@ -24,6 +24,7 @@ interface PendingAnimalChange {
 
 interface PendingPoint {
   id: string;
+  type: string;
   requestedBy: string;
   requestedAt: string;
   newData: {
@@ -31,6 +32,24 @@ interface PendingPoint {
     type: string;
     description: string;
     position: [number, number];
+  };
+}
+
+interface PendingNewAnimal {
+  id: string;
+  type: string;
+  requestedBy: string;
+  requestedAt: string;
+  newData: {
+    name: string;
+    species: string;
+    sex: string;
+    ageGroup: string;
+    coat: string;
+    status: string;
+    location: string;
+    description: string;
+    image?: string;
   };
 }
 
@@ -46,36 +65,51 @@ interface PendingEmergency {
 export function Approvals() {
   const [loading, setLoading] = useState(true);
   
-  // Filas de Trabalho
+  // Filas de Trabalho Separadas
   const [animalChanges, setAnimalChanges] = useState<PendingAnimalChange[]>([]);
   const [newPoints, setNewPoints] = useState<PendingPoint[]>([]);
+  const [newAnimals, setNewAnimals] = useState<PendingNewAnimal[]>([]);
   const [emergencies, setEmergencies] = useState<PendingEmergency[]>([]);
 
   // Estados do Modal do Sistema
   const [approvalModalOpen, setApprovalModalOpen] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
   const [activeAction, setActiveAction] = useState<{
-    category: "animal" | "ponto" | "emergencia";
+    category: "animal_edicao" | "novo_ponto" | "novo_animal" | "emergencia";
     data: any;
     status: "Aprovado" | "Rejeitado" | "Resolvido";
   } | null>(null);
 
-  // 1. Escutadores em Tempo Real (onSnapshot)
+  // 1. Escutadores em Tempo Real com Filtros Estritos (where)
   useEffect(() => {
     setLoading(true);
 
-    // Escutar Edições de Animais
+    // Fila A: Mudanças em fichas existentes (peso, castração, etc.)
     const unsubAnimals = onSnapshot(collection(db, "pendencias"), (snap) => {
       setAnimalChanges(snap.docs.map(doc => ({ id: doc.id, ...doc.data() })) as PendingAnimalChange[]);
     });
 
-    // Escutar Solicitações de Novos Pontos
-    const qPontos = query(collection(db, "aprovacoes"), where("status", "==", "Pendente"));
+    // Fila B: APENAS Novos Pontos Físicos de Alimentação
+    const qPontos = query(
+      collection(db, "aprovacoes"), 
+      where("status", "==", "Pendente"),
+      where("type", "==", "NOVO_PONTO") // <-- CORREÇÃO: Filtra apenas pontos!
+    );
     const unsubPoints = onSnapshot(qPontos, (snap) => {
       setNewPoints(snap.docs.map(doc => ({ id: doc.id, ...doc.data() })) as PendingPoint[]);
     });
 
-    // Escutar Emergências do Mapa
+    // Fila C: APENAS Cadastros de Novos Animais para Revisão
+    const qNovosAnimais = query(
+      collection(db, "aprovacoes"), 
+      where("status", "==", "Pendente"),
+      where("type", "==", "CADASTRAR_ANIMAL") // <-- CORREÇÃO: Filtra apenas os animais na sala de espera!
+    );
+    const unsubNovosAnimais = onSnapshot(qNovosAnimais, (snap) => {
+      setNewAnimals(snap.docs.map(doc => ({ id: doc.id, ...doc.data() })) as PendingNewAnimal[]);
+    });
+
+    // Fila D: Emergências em Tempo Real
     const qEmergencias = query(collection(db, "denuncias"), where("status", "==", "Pendente"));
     const unsubEmergencies = onSnapshot(qEmergencias, (snap) => {
       setEmergencies(snap.docs.map(doc => ({ id: doc.id, ...doc.data() })) as PendingEmergency[]);
@@ -85,17 +119,18 @@ export function Approvals() {
     return () => {
       unsubAnimals();
       unsubPoints();
+      unsubNovosAnimais();
       unsubEmergencies();
     };
   }, []);
 
   // 2. Preparar Ação (Abre o Modal)
-  const handleTriggerAction = (category: "animal" | "ponto" | "emergencia", data: any, status: "Aprovado" | "Rejeitado" | "Resolvido") => {
+  const handleTriggerAction = (category: "animal_edicao" | "novo_ponto" | "novo_animal" | "emergencia", data: any, status: "Aprovado" | "Rejeitado" | "Resolvido") => {
     setActiveAction({ category, data, status });
     setApprovalModalOpen(true);
   };
 
-  // 3. Executar Operação no Firebase
+  // 3. Executar Operação Sincronizada no Firebase
   const handleConfirmAction = async () => {
     if (!activeAction) return;
     setIsProcessing(true);
@@ -103,7 +138,8 @@ export function Approvals() {
     const { category, data, status } = activeAction;
 
     try {
-      if (category === "animal") {
+      // Caso 1: Edição de Ficha Existente
+      if (category === "animal_edicao") {
         if (status === "Aprovado") {
           const animalRef = doc(db, "animais", data.animalId);
           let formattedValue: any = data.newValue;
@@ -115,23 +151,34 @@ export function Approvals() {
         }
         await deleteDoc(doc(db, "pendencias", data.id));
 
-      } else if (category === "ponto") {
+      // Caso 2: Novo Ponto no Mapa
+      } else if (category === "novo_ponto") {
         if (status === "Aprovado") {
-          // Cria o ponto oficial no mapa
           await addDoc(collection(db, "pontos_alimentacao"), {
             name: data.newData.name,
             type: data.newData.type,
             description: data.newData.description,
             position: data.newData.position,
             status: "Normal",
-            createdBy: data.requestedBy
+            createdBy: data.requestedBy,
+            createdAt: new Date().toISOString()
           });
         }
-        // Atualiza status da solicitação
         await updateDoc(doc(db, "aprovacoes", data.id), { status: status });
 
+      // Caso 3: Novo Animal na Sala de Espera (Aprova o Chico!)
+      } else if (category === "novo_animal") {
+        if (status === "Aprovado") {
+          await addDoc(collection(db, "animais"), {
+            ...data.newData,
+            createdBy: data.requestedBy,
+            createdAt: new Date().toISOString()
+          });
+        }
+        await updateDoc(doc(db, "aprovacoes", data.id), { status: status });
+
+      // Caso 4: Emergência do Campo
       } else if (category === "emergencia") {
-        // Marca a ocorrência como resolvida
         await updateDoc(doc(db, "denuncias", data.id), { status: "Resolvido" });
       }
 
@@ -144,7 +191,7 @@ export function Approvals() {
     }
   };
 
-  const totalPendencias = animalChanges.length + newPoints.length + emergencies.length;
+  const totalPendencias = animalChanges.length + newPoints.length + newAnimals.length + emergencies.length;
 
   return (
     <div className="space-y-8 animate-in fade-in duration-300">
@@ -153,7 +200,7 @@ export function Approvals() {
       <div>
         <h1 className="text-3xl font-bold text-white mb-2">Central de Operações</h1>
         <p className="text-slate-400">
-          {loading ? "Sincronizando satélite..." : `${totalPendencias} itens a aguardar ação administrativa.`}
+          {loading ? "Sincronizando satélite..." : `${totalPendencias} itens aguardando ação administrativa.`}
         </p>
       </div>
 
@@ -164,79 +211,52 @@ export function Approvals() {
       ) : (
         <div className="space-y-8">
           
-          {/* SESSÃO 1: EMERGÊNCIAS DO MAPA (Prioridade Máxima) */}
+          {/* SEÇÃO 1: ALERTAS DE EMERGÊNCIA */}
           {emergencies.length > 0 && (
             <div className="space-y-4">
-              <h2 className="text-lg font-black text-rose-400 flex items-center gap-2 uppercase tracking-widest border-b border-rose-500/20 pb-2">
-                <AlertTriangle className="w-5 h-5" /> Alertas de Emergência
+              <h2 className="text-sm font-black text-rose-400 flex items-center gap-2 uppercase tracking-widest border-b border-rose-500/20 pb-2">
+                <AlertTriangle className="w-4 h-4" /> Alertas de Emergência ({emergencies.length})
               </h2>
               {emergencies.map((em) => (
                 <GlassCard key={em.id}>
-                  <div className="p-6 bg-rose-500/5">
-                    <div className="flex items-start justify-between gap-4">
-                      <div>
-                        <h3 className="text-lg font-bold text-white mb-1">{em.tipo}</h3>
-                        <p className="text-sm text-slate-300 leading-relaxed mb-3">{em.descricao}</p>
-                        <div className="flex flex-wrap items-center gap-3 text-xs font-bold text-slate-500 uppercase tracking-wider">
-                          <span className="flex items-center gap-1"><User className="w-3.5 h-3.5" /> {em.author}</span>
-                          <span>•</span>
-                          <span className="flex items-center gap-1"><Clock className="w-3.5 h-3.5" /> {new Date(em.data).toLocaleTimeString('pt-BR', {hour: '2-digit', minute:'2-digit'})}</span>
-                          {em.position && (
-                            <>
-                              <span>•</span>
-                              <span className="flex items-center gap-1 text-emerald-400"><MapPin className="w-3.5 h-3.5" /> Coordenadas GPS Gravadas</span>
-                            </>
-                          )}
-                        </div>
-                      </div>
-                      <button 
-                        onClick={() => handleTriggerAction("emergencia", em, "Resolvido")}
-                        className="py-3 px-6 bg-rose-600 hover:bg-rose-500 text-white font-bold rounded-xl flex items-center justify-center gap-2 transition-colors shadow-lg shadow-rose-600/20 shrink-0"
-                      >
-                        <Check className="w-5 h-5" /> Baixar Ocorrência
-                      </button>
+                  <div className="p-6 bg-rose-500/5 flex items-start justify-between gap-4">
+                    <div>
+                      <h3 className="text-lg font-bold text-white mb-1">{em.tipo}</h3>
+                      <p className="text-sm text-slate-300 mb-3">{em.descricao}</p>
+                      <p className="text-xs text-slate-500 font-semibold uppercase tracking-wider">Por: {em.author}</p>
                     </div>
+                    <button onClick={() => handleTriggerAction("emergencia", em, "Resolvido")} className="py-3 px-6 bg-rose-600 hover:bg-rose-500 text-white font-bold rounded-xl text-sm shrink-0 shadow-lg shadow-rose-600/20">
+                      Baixar Ocorrência
+                    </button>
                   </div>
                 </GlassCard>
               ))}
             </div>
           )}
 
-          {/* SESSÃO 2: SOLICITAÇÕES DE NOVOS PONTOS (Mapa) */}
+          {/* SEÇÃO 2: MAPEAMENTO DE PONTOS FÍSICOS (SÓ VAI ENTRAR PONTO AQUI!) */}
           {newPoints.length > 0 && (
             <div className="space-y-4">
-              <h2 className="text-lg font-black text-blue-400 flex items-center gap-2 uppercase tracking-widest border-b border-blue-500/20 pb-2">
-                <Map className="w-5 h-5" /> Mapeamento de Pontos Físicos
+              <h2 className="text-sm font-black text-blue-400 flex items-center gap-2 uppercase tracking-widest border-b border-blue-500/20 pb-2">
+                <Map className="w-4 h-4" /> Mapeamento de Pontos Físicos ({newPoints.length})
               </h2>
               {newPoints.map((pt) => (
                 <GlassCard key={pt.id}>
-                  <div className="p-6">
-                    <div className="flex items-center justify-between gap-4 mb-4 border-b border-white/5 pb-4">
-                      <div className="flex items-center gap-3">
-                        <div className="w-10 h-10 rounded-xl bg-blue-500/10 border border-blue-500/20 text-blue-400 flex items-center justify-center">
-                          <MapPin className="w-5 h-5" />
-                        </div>
-                        <div>
-                          <h3 className="text-lg font-bold text-white">{pt.newData.name}</h3>
-                          <div className="flex items-center gap-3 text-xs font-bold text-slate-500 uppercase tracking-wider mt-0.5">
-                            <span className="flex items-center gap-1"><User className="w-3.5 h-3.5" /> {pt.requestedBy}</span>
-                          </div>
-                        </div>
+                  <div className="p-6 space-y-4">
+                    <div className="flex items-center gap-3">
+                      <div className="w-10 h-10 rounded-xl bg-blue-500/10 border border-blue-500/20 text-blue-400 flex items-center justify-center"><MapPin className="w-5 h-5" /></div>
+                      <div>
+                        <h3 className="text-lg font-bold text-white">{pt.newData.name}</h3>
+                        <p className="text-xs text-slate-500 font-semibold">Solicitado por: {pt.requestedBy}</p>
                       </div>
                     </div>
-                    
-                    <div className="mb-5 space-y-1">
-                      <p className="text-sm font-medium text-slate-300"><strong className="text-white">Tipo de Estrutura:</strong> {pt.newData.type}</p>
-                      <p className="text-sm font-medium text-slate-300"><strong className="text-white">Referência:</strong> {pt.newData.description || "Não informada"}</p>
+                    <div className="text-sm text-slate-300 space-y-1">
+                      <p><strong>Tipo de Estrutura:</strong> {pt.newData.type}</p>
+                      <p><strong>Referência:</strong> {pt.newData.description || "Não informada"}</p>
                     </div>
-
-                    <div className="flex gap-3">
-                      <button onClick={() => handleTriggerAction("ponto", pt, "Aprovado")} className="flex-1 py-3 bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/20 text-emerald-400 font-bold rounded-xl flex items-center justify-center gap-2 transition-colors">
-                        <Check className="w-4 h-4" /> Aprovar e Inserir no Mapa
-                      </button>
-                      <button onClick={() => handleTriggerAction("ponto", pt, "Rejeitado")} className="flex-1 py-3 bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/20 text-rose-400 font-bold rounded-xl flex items-center justify-center gap-2 transition-colors">
-                        <X className="w-4 h-4" /> Rejeitar Local
-                      </button>
+                    <div className="flex gap-3 pt-2">
+                      <button onClick={() => handleTriggerAction("novo_ponto", pt, "Aprovado")} className="flex-1 py-3 bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/20 text-emerald-400 font-bold rounded-xl flex items-center justify-center gap-2 text-xs transition-colors"><Check className="w-4 h-4" /> Aprovar e Inserir no Mapa</button>
+                      <button onClick={() => handleTriggerAction("novo_ponto", pt, "Rejeitado")} className="flex-1 py-3 bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/20 text-rose-400 font-bold rounded-xl flex items-center justify-center gap-2 text-xs transition-colors"><X className="w-4 h-4" /> Rejeitar Local</button>
                     </div>
                   </div>
                 </GlassCard>
@@ -244,54 +264,71 @@ export function Approvals() {
             </div>
           )}
 
-          {/* SESSÃO 3: EDIÇÕES DE FICHAS DE ANIMAIS */}
+          {/* SEÇÃO 3: REVISÃO DE CADASTRO DE ANIMAIS (O CHICO VAI APARECER AQUI AGORA!) */}
+          {newAnimals.length > 0 && (
+            <div className="space-y-4">
+              <h2 className="text-sm font-black text-amber-400 flex items-center gap-2 uppercase tracking-widest border-b border-amber-500/20 pb-2">
+                <PawPrint className="w-4 h-4" /> Solicitações de Inclusão de Pets ({newAnimals.length})
+              </h2>
+              {newAnimals.map((na) => (
+                <GlassCard key={na.id}>
+                  <div className="p-6 space-y-4">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-3">
+                        <div className="w-12 h-12 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-400 flex items-center justify-center text-xl">🐾</div>
+                        <div>
+                          <h3 className="text-lg font-black text-white">{na.newData.name}</h3>
+                          <p className="text-xs text-slate-500 font-bold uppercase">Cadastrado por: {na.requestedBy}</p>
+                        </div>
+                      </div>
+                      <span className="px-3 py-1 bg-slate-950 border border-white/5 rounded-full text-[10px] font-black text-amber-400 uppercase tracking-wider">{na.newData.species}</span>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2 text-xs text-slate-300 bg-slate-950/30 p-3 rounded-xl border border-white/5">
+                      <p><strong>Sexo:</strong> {na.newData.sex}</p>
+                      <p><strong>Fase da Vida:</strong> {na.newData.ageGroup}</p>
+                      <p><strong>Pelagem:</strong> {na.newData.coat}</p>
+                      <p><strong>Local Habitual:</strong> {na.newData.location || "Não informado"}</p>
+                    </div>
+
+                    {na.newData.description && (
+                      <p className="text-xs text-slate-400 italic bg-slate-950/50 p-2.5 rounded-xl border border-white/5">"{na.newData.description}"</p>
+                    )}
+
+                    <div className="flex gap-3 pt-2">
+                      <button onClick={() => handleTriggerAction("novo_animal", na, "Aprovado")} className="flex-1 py-3 bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/20 text-emerald-400 font-bold rounded-xl flex items-center justify-center gap-2 text-xs transition-colors"><Check className="w-4 h-4" /> Validar e Publicar Ficha</button>
+                      <button onClick={() => handleTriggerAction("novo_animal", na, "Rejeitado")} className="flex-1 py-3 bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/20 text-rose-400 font-bold rounded-xl flex items-center justify-center gap-2 text-xs transition-colors"><X className="w-4 h-4" /> Descartar Cadastro</button>
+                    </div>
+                  </div>
+                </GlassCard>
+              ))}
+            </div>
+          )}
+
+          {/* SEÇÃO 4: EDIÇÕES E REVISÕES DE FICHAS COMPLEMENTARES */}
           {animalChanges.length > 0 && (
             <div className="space-y-4">
-              <h2 className="text-lg font-black text-slate-400 flex items-center gap-2 uppercase tracking-widest border-b border-white/10 pb-2">
-                <FileText className="w-5 h-5" /> Revisão de Fichas Médicas
+              <h2 className="text-sm font-black text-slate-400 flex items-center gap-2 uppercase tracking-widest border-b border-white/10 pb-2">
+                <FileText className="w-4 h-4" /> Alterações de Dados Clínicos ({animalChanges.length})
               </h2>
               {animalChanges.map((item) => (
                 <GlassCard key={item.id}>
-                  <div className="p-6">
-                    <div className="flex flex-wrap items-center justify-between gap-4 mb-4 border-b border-white/5 pb-4">
-                      <div className="flex items-center gap-3">
-                        <div className="w-10 h-10 rounded-xl bg-slate-950/50 border border-white/5 flex items-center justify-center shadow-inner">
-                          <Scale className="w-5 h-5 text-slate-400" />
-                        </div>
-                        <div>
-                          <h3 className="text-lg font-bold text-white">{item.type}</h3>
-                          <div className="flex items-center gap-3 text-xs font-bold text-slate-500 uppercase tracking-wider mt-0.5">
-                            <span className="flex items-center gap-1"><User className="w-3.5 h-3.5" /> {item.volunteerName}</span>
-                          </div>
-                        </div>
-                      </div>
+                  <div className="p-6 space-y-4">
+                    <div className="flex items-center justify-between border-b border-white/5 pb-3">
+                      <h3 className="text-sm font-bold text-white flex items-center gap-2">🔄 {item.type}</h3>
+                      <p className="text-[10px] font-bold text-slate-500 uppercase">Por: {item.volunteerName}</p>
                     </div>
-
-                    <div className="mb-4">
-                      <p className="text-[10px] font-black text-blue-400 uppercase tracking-widest mb-1">Animal Afetado</p>
-                      <p className="text-base font-bold text-white flex items-center gap-2">🐾 {item.animalName}</p>
+                    <div>
+                      <p className="text-[10px] font-black text-blue-400 uppercase tracking-widest mb-0.5">Pet Alvo</p>
+                      <p className="text-sm font-bold text-white">🐾 {item.animalName}</p>
                     </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-5">
-                      <div className="p-4 bg-slate-950/40 border border-white/5 rounded-xl">
-                        <p className="text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1">Antes</p>
-                        <p className="text-sm font-bold text-slate-400">{item.oldValue}</p>
-                      </div>
-                      <div className="p-4 bg-slate-950/60 border border-blue-500/20 rounded-xl">
-                        <p className="text-[10px] font-black text-blue-400 uppercase tracking-widest mb-1">Depois (Proposto)</p>
-                        <p className="text-sm font-black text-emerald-400 flex items-center gap-2">
-                          <ArrowRight className="w-4 h-4 text-slate-500" /> {item.newValue}
-                        </p>
-                      </div>
+                    <div className="grid grid-cols-2 gap-3">
+                      <div className="p-3 bg-slate-950/40 border border-white/5 rounded-xl"><p className="text-[9px] font-bold text-slate-500 uppercase mb-0.5">Antes</p><p className="text-xs font-semibold text-slate-400">{item.oldValue}</p></div>
+                      <div className="p-3 bg-slate-950/60 border border-blue-500/20 rounded-xl"><p className="text-[9px] font-bold text-blue-400 uppercase mb-0.5">Proposto</p><p className="text-xs font-bold text-emerald-400 flex items-center gap-1"><ArrowRight className="w-3 h-3 text-slate-500" /> {item.newValue}</p></div>
                     </div>
-
-                    <div className="flex gap-3">
-                      <button onClick={() => handleTriggerAction("animal", item, "Aprovado")} className="flex-1 py-3 bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/20 text-emerald-400 font-bold rounded-xl flex items-center justify-center gap-2 transition-colors">
-                        <Check className="w-4 h-4" /> Aprovar Alteração
-                      </button>
-                      <button onClick={() => handleTriggerAction("animal", item, "Rejeitado")} className="flex-1 py-3 bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/20 text-rose-400 font-bold rounded-xl flex items-center justify-center gap-2 transition-colors">
-                        <X className="w-4 h-4" /> Rejeitar
-                      </button>
+                    <div className="flex gap-3 pt-2">
+                      <button onClick={() => handleTriggerAction("animal_edicao", item, "Aprovado")} className="flex-1 py-3 bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/20 text-emerald-400 font-bold rounded-xl text-xs flex items-center justify-center gap-2"><Check className="w-4 h-4" /> Salvar na Ficha</button>
+                      <button onClick={() => handleTriggerAction("animal_edicao", item, "Rejeitado")} className="flex-1 py-3 bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/20 text-rose-400 font-bold rounded-xl text-xs flex items-center justify-center gap-2"><X className="w-4 h-4" /> Recusar</button>
                     </div>
                   </div>
                 </GlassCard>
@@ -311,7 +348,7 @@ export function Approvals() {
       {/* --- MODAL DE CONFIRMAÇÃO DO SISTEMA --- */}
       <AnimatePresence>
         {approvalModalOpen && activeAction && (
-          <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
+          <div className="fixed inset-0 z-[2000] flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
             <motion.div initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.95 }} className="w-full max-w-md bg-slate-900 border border-white/10 rounded-[2rem] shadow-2xl overflow-hidden flex flex-col">
               <div className="p-6 md:p-8 text-center">
                 <div className={`w-16 h-16 rounded-full flex items-center justify-center mx-auto mb-4 border ${
@@ -319,30 +356,18 @@ export function Approvals() {
                 }`}>
                   {activeAction.status === "Aprovado" || activeAction.status === "Resolvido" ? <CheckCircle2 className="w-8 h-8" /> : <XCircle className="w-8 h-8" />}
                 </div>
-
                 <h2 className="text-2xl font-black text-white mb-2">
                   {activeAction.status === "Aprovado" ? "Confirmar Aprovação?" : activeAction.status === "Resolvido" ? "Baixar Ocorrência?" : "Rejeitar Solicitação?"}
                 </h2>
-                
                 <p className="text-sm text-slate-400 leading-relaxed">
-                  {activeAction.category === "emergencia" 
-                    ? "Esta ação confirmará que a emergência foi atendida pela equipa no terreno. Ela será arquivada no histórico."
-                    : activeAction.status === "Aprovado" 
-                      ? "Os dados oficiais do sistema e o mapa geral serão atualizados imediatamente com esta validação."
-                      : "Esta solicitação será descartada e não afetará os dados oficiais."
-                  }
+                  Os dados oficiais do sistema e o banco de dados do campus serão atualizados imediatamente com esta validação administrativa.
                 </p>
               </div>
-
               <div className="p-5 border-t border-white/5 flex justify-center gap-3 bg-slate-950/50">
-                <button onClick={() => setApprovalModalOpen(false)} disabled={isProcessing} className="flex-1 px-6 py-3 font-bold text-slate-300 hover:text-white bg-white/5 hover:bg-white/10 rounded-xl transition-colors disabled:opacity-50">
-                  Cancelar
-                </button>
+                <button onClick={() => setApprovalModalOpen(false)} disabled={isProcessing} className="flex-1 px-6 py-3 font-bold text-slate-300 hover:text-white bg-white/5 hover:bg-white/10 rounded-xl transition-colors disabled:opacity-50">Cancelar</button>
                 <button onClick={handleConfirmAction} disabled={isProcessing} className={`flex-1 px-6 py-3 text-white font-bold rounded-xl shadow-lg flex justify-center items-center gap-2 disabled:opacity-50 ${
                   activeAction.status === "Aprovado" || activeAction.status === "Resolvido" ? "bg-emerald-600 hover:bg-emerald-500" : "bg-rose-600 hover:bg-rose-500"
-                }`}>
-                  {isProcessing ? <><Loader2 className="w-4 h-4 animate-spin" /> Processando...</> : "Confirmar Ação"}
-                </button>
+                }`}>{isProcessing ? <><Loader2 className="w-4 h-4 animate-spin" /> Processando...</> : "Confirmar Ação"}</button>
               </div>
             </motion.div>
           </div>

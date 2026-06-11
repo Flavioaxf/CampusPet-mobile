@@ -22,7 +22,7 @@ export function AnimalRegister() {
     status: "Em cuidado",
     location: "",
     description: "",
-    image: "", // URL da imagem (opcional por enquanto)
+    image: "", // URL da imagem
     castrado: false,
     vacinado: false,
     vermifugado: false,
@@ -48,17 +48,13 @@ export function AnimalRegister() {
       const user = auth.currentUser;
       const userName = user?.displayName || user?.email || "Voluntário em Campo";
 
-      // Envia para a coleção de aprovações em vez da coleção final
-      await addDoc(collection(db, "aprovacoes"), {
-        type: "CADASTRAR_ANIMAL",
-        requestedBy: userName,
-        requestedAt: new Date().toISOString(),
-        status: "Pendente",
-        newData: {
-          ...formData,
-          // Garante que o animal nasce com arrays vazios para as subcoleções futuras
-          gallery: formData.image ? [formData.image] : [],
-        }
+      // 1. A MÁGICA ACONTECE AQUI: Envia DIRETAMENTE para a coleção oficial "animais"
+      await addDoc(collection(db, "animais"), {
+        ...formData,
+        createdBy: userName,
+        createdAt: new Date().toISOString(),
+        // Garante que o animal nasce com arrays vazios para as subcoleções futuras
+        gallery: formData.image ? [formData.image] : [],
       });
 
       setIsSuccess(true);
@@ -68,7 +64,7 @@ export function AnimalRegister() {
       }, 3000);
 
     } catch (error) {
-      console.error("Erro ao solicitar cadastro:", error);
+      console.error("Erro ao cadastrar animal:", error);
     } finally {
       setIsSubmitting(false);
     }
@@ -80,9 +76,9 @@ export function AnimalRegister() {
         <div className="w-20 h-20 rounded-full bg-emerald-500/20 border border-emerald-500/30 flex items-center justify-center mb-6 shadow-[0_0_30px_rgba(16,185,129,0.2)]">
           <CheckCircle2 className="w-10 h-10 text-emerald-400" />
         </div>
-        <h2 className="text-2xl font-black text-white mb-3">Solicitação Enviada!</h2>
+        <h2 className="text-2xl font-black text-white mb-3">Animal Cadastrado!</h2>
         <p className="text-slate-400 text-sm max-w-xs mx-auto leading-relaxed">
-          O cadastro de <strong className="text-white">{formData.name}</strong> foi enviado para a coordenação. Assim que aprovado, ele aparecerá na listagem oficial.
+          O perfil de <strong className="text-white">{formData.name}</strong> foi criado com sucesso e ele já faz parte da base de dados oficial do campus.
         </p>
       </div>
     );
@@ -112,17 +108,17 @@ export function AnimalRegister() {
 
       <div className="p-5 max-w-md mx-auto relative z-10 space-y-6">
         
-        {/* AVISO DE GOVERNANÇA */}
-        <div className="bg-blue-500/10 border border-blue-500/20 rounded-xl p-4 flex items-start gap-3">
-          <AlertCircle className="w-5 h-5 text-blue-400 shrink-0 mt-0.5" />
-          <p className="text-xs text-blue-300 leading-relaxed font-medium">
-            Este cadastro passará por uma <strong className="text-blue-400">revisão do Gestor</strong> antes de ser publicado no sistema oficial e no Portal da Transparência.
+        {/* AVISO DE GOVERNANÇA ATUALIZADO */}
+        <div className="bg-emerald-500/10 border border-emerald-500/20 rounded-xl p-4 flex items-start gap-3">
+          <AlertCircle className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
+          <p className="text-xs text-emerald-300 leading-relaxed font-medium">
+            Este registo será <strong className="text-emerald-400">inserido imediatamente</strong> na base de dados oficial do campus. Preencha as informações com atenção.
           </p>
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-6">
           
-          {/* FOTO (Simples URL por enquanto) */}
+          {/* FOTO */}
           <div className="bg-slate-900/50 backdrop-blur-md border border-white/5 rounded-2xl p-5 flex flex-col items-center justify-center text-center border-dashed gap-3">
             <div className="w-16 h-16 rounded-full bg-slate-800 flex items-center justify-center text-slate-500">
               <Camera className="w-6 h-6" />
@@ -240,7 +236,7 @@ export function AnimalRegister() {
             className="w-full bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white py-4 rounded-2xl font-black text-sm transition-all flex items-center justify-center gap-2 shadow-lg shadow-blue-600/20 active:scale-95"
           >
             {isSubmitting ? <Loader2 className="w-5 h-5 animate-spin" /> : <Send className="w-5 h-5" />}
-            Enviar para Aprovação
+            Confirmar Registo Oficial
           </button>
         </form>
       </div>
