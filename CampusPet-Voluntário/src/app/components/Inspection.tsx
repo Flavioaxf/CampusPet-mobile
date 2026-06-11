@@ -1,163 +1,408 @@
-import { useState } from "react";
-import { useNavigate } from "react-router";
-import { ArrowLeft, MapPin, AlertTriangle } from "lucide-react";
+import { useState, useEffect } from "react";
+import { useNavigate } from "react-router-dom";
+import { 
+  MapPin, Plus, Loader2, Droplet, Wheat, 
+  AlertCircle, CheckCircle2, X, Send, 
+  Map as MapIcon, History, FileText
+} from "lucide-react";
+import { collection, getDocs, addDoc } from "firebase/firestore";
+import { db, auth } from "../../lib/firebase";
+import { motion, AnimatePresence } from "motion/react";
+import { MapContainer, TileLayer, Marker, Popup, useMapEvents } from "react-leaflet";
+import L from "leaflet";
+import "leaflet/dist/leaflet.css";
+
+// --- COORDENADAS PRECISAS UERN NATAL (CAMPUS POTENGI) ---
+const CENTER_MAP: [number, number] = [-5.75465, -35.23960];
+
+// --- MARCADORES PERSONALIZADOS INSTITUCIONAIS ---
+const createIcon = (emoji: string, color: string) => new L.DivIcon({
+  className: "bg-transparent",
+  html: `<div style="background-color: ${color}; width: 32px; height: 32px; border-radius: 50%; display: flex; align-items: center; justify-content: center; border: 2px solid #0f172a; font-size: 15px; box-shadow: 0 4px 8px rgba(0,0,0,0.5);">
+            ${emoji}
+         </div>`,
+  iconSize: [32, 32],
+  iconAnchor: [16, 32],
+  popupAnchor: [0, -32],
+});
+
+const icons = {
+  water: createIcon("💧", "#10b981"),
+  food: createIcon("🍲", "#f59e0b"),
+};
+
+interface FeedingPoint {
+  id: string;
+  name: string;
+  description: string;
+  type: string; 
+  position: [number, number]; // Latitude, Longitude
+}
 
 export function Inspection() {
   const navigate = useNavigate();
-  const [selectedPoint, setSelectedPoint] = useState<number | null>(null);
-  const [formData, setFormData] = useState({
-    feeding: false,
-    water: false,
-    cleaning: false,
-    maintenance: false,
-    observations: "",
-  });
+  const [points, setPoints] = useState<FeedingPoint[]>([]);
+  const [loading, setLoading] = useState(true);
 
-  const feedingPoints = [
-    { id: 1, name: "Ponto Central - Praça", lastInspection: "3h atrás", warning: false },
-    { id: 2, name: "Biblioteca - Lateral", lastInspection: "26h atrás", warning: true },
-    { id: 3, name: "Bloco A - Fundos", lastInspection: "5h atrás", warning: false },
-    { id: 4, name: "Estacionamento Sul", lastInspection: "8h atrás", warning: false },
-  ];
+  // Estados de Interação do Mapa
+  const [isAddMode, setIsAddMode] = useState(false);
+  const [clickCoords, setClickCoords] = useState<[number, number] | null>(null);
 
-  const handleSubmit = () => {
-    setSelectedPoint(null);
-    setFormData({ feeding: false, water: false, cleaning: false, maintenance: false, observations: "" });
-    alert("Vistoria registrada com sucesso!");
+  // Estados dos Modais (Bottom Sheets)
+  const [selectedPoint, setSelectedPoint] = useState<FeedingPoint | null>(null);
+  const [isAddingPoint, setIsAddingPoint] = useState(false);
+
+  // Estado do Formulário de Solicitação de Novo Ponto
+  const [newPointForm, setNewPointForm] = useState({ name: "", type: "Ambos", description: "" });
+  const [isSubmittingNew, setIsSubmittingNew] = useState(false);
+  const [successNew, setSuccessNew] = useState(false);
+
+  // Estado do Formulário de Check-in (Reabastecimento)
+  const [refillForm, setRefillForm] = useState({ foodAdded: false, waterAdded: false, note: "" });
+  const [isSubmittingRefill, setIsSubmittingRefill] = useState(false);
+  const [successRefill, setSuccessRefill] = useState(false);
+
+  useEffect(() => {
+    const fetchPoints = async () => {
+      try {
+        const snap = await getDocs(collection(db, "pontos_alimentacao"));
+        const loadedPoints: FeedingPoint[] = [];
+        
+        snap.forEach((doc) => {
+          const data = doc.data();
+          loadedPoints.push({
+            id: doc.id,
+            name: data.name || "Ponto Desconhecido",
+            description: data.description || "",
+            type: data.type || "Ambos",
+            position: data.position || CENTER_MAP, // Lê do array [lat, lng]
+          });
+        });
+        setPoints(loadedPoints);
+      } catch (error) {
+        console.error("Erro ao carregar pontos:", error);
+      } finally {
+        setLoading(false);
+      }
+    };
+    fetchPoints();
+  }, []);
+
+  // Escutador de toques no mapa (Apenas ativo quando clicam no +)
+  function MapClickHandler() {
+    useMapEvents({
+      click(e) {
+        if (isAddMode) {
+          setClickCoords([e.latlng.lat, e.latlng.lng]);
+          setIsAddingPoint(true); // Abre o BottomSheet
+          setIsAddMode(false);    // Sai do modo de clique
+        }
+      },
+    });
+    return null;
+  }
+
+  // Enviar pedido de NOVO ponto para o Admin (Coleção: aprovacoes)
+  const handleRequestNewPoint = async () => {
+    if (!newPointForm.name || !clickCoords) return;
+    setIsSubmittingNew(true);
+    try {
+      const user = auth.currentUser;
+      const userName = user?.displayName || user?.email || "Voluntário";
+
+      await addDoc(collection(db, "aprovacoes"), {
+        type: "NOVO_PONTO",
+        requestedBy: userName,
+        requestedAt: new Date().toISOString(),
+        status: "Pendente",
+        newData: {
+          ...newPointForm,
+          position: clickCoords,
+        }
+      });
+
+      setSuccessNew(true);
+      setTimeout(() => {
+        setSuccessNew(false);
+        setIsAddingPoint(false);
+        setNewPointForm({ name: "", type: "Ambos", description: "" });
+        setClickCoords(null);
+      }, 3000);
+    } catch (e) {
+      console.error(e);
+    } finally {
+      setIsSubmittingNew(false);
+    }
+  };
+
+  // Registrar Abastecimento no Ponto Selecionado
+  const handleSaveRefill = async () => {
+    if (!selectedPoint || (!refillForm.foodAdded && !refillForm.waterAdded && !refillForm.note)) return;
+    setIsSubmittingRefill(true);
+    try {
+      const user = auth.currentUser;
+      const userName = user?.displayName || user?.email || "Voluntário";
+
+      await addDoc(collection(db, "pontos_alimentacao", selectedPoint.id, "registros"), {
+        action: "Abastecimento / Verificação",
+        foodAdded: refillForm.foodAdded,
+        waterAdded: refillForm.waterAdded,
+        note: refillForm.note,
+        author: userName,
+        date: new Date().toISOString()
+      });
+
+      setSuccessRefill(true);
+      setTimeout(() => {
+        setSuccessRefill(false);
+        setSelectedPoint(null);
+        setRefillForm({ foodAdded: false, waterAdded: false, note: "" });
+      }, 3000);
+    } catch (e) {
+      console.error(e);
+    } finally {
+      setIsSubmittingRefill(false);
+    }
   };
 
   return (
-    <div className="min-h-screen bg-white dark:bg-slate-950">
-      {/* Header */}
-      <div className="sticky top-0 bg-white dark:bg-slate-950 border-b border-slate-200 dark:border-white/10 px-4 py-4 flex items-center gap-3 z-10">
-        <button
-          onClick={() => navigate(-1)}
-          className="p-2 hover:bg-slate-50 dark:bg-white/5 rounded-lg transition-colors"
+    <div className="min-h-screen bg-[#020617] text-slate-200 pb-24 flex flex-col relative overflow-hidden">
+      
+      {/* HEADER FIXED */}
+      <header className="px-6 py-6 sticky top-0 bg-[#020617]/70 backdrop-blur-2xl z-[1000] border-b border-white/[0.03] flex items-center justify-between shadow-lg">
+        <div className="flex items-center gap-3">
+          <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-emerald-600 to-emerald-800 flex items-center justify-center text-white shadow-lg shadow-emerald-900/20">
+            <MapIcon className="w-5 h-5" />
+          </div>
+          <div>
+            <h1 className="text-xl font-black text-white tracking-tight">Mapa do Campus</h1>
+            <p className="text-[10px] font-bold text-slate-500 uppercase tracking-widest mt-0.5">Satélite em Tempo Real</p>
+          </div>
+        </div>
+        <button 
+          onClick={() => setIsAddMode(!isAddMode)}
+          className={`w-10 h-10 rounded-xl flex items-center justify-center text-white shadow-lg transition-all active:scale-95 ${isAddMode ? 'bg-rose-600 shadow-rose-600/20' : 'bg-emerald-600 shadow-emerald-600/20 hover:bg-emerald-500'}`}
         >
-          <ArrowLeft size={24} className="text-slate-900 dark:text-white" />
+          {isAddMode ? <X className="w-5 h-5" /> : <Plus className="w-5 h-5" />}
         </button>
-        <h1 className="text-xl text-slate-900 dark:text-white">Registrar Vistoria</h1>
-      </div>
+      </header>
 
-      <div className="px-4 py-6 pb-24">
-        {/* Map Snapshot */}
-        <div className="mb-6">
-          <div className="h-48 bg-gradient-to-br from-blue-900/20 to-slate-800 rounded-xl border border-slate-200 dark:border-white/10 flex items-center justify-center relative overflow-hidden">
-            <MapPin size={40} className="text-blue-400" />
-            <div className="absolute inset-0 bg-[radial-gradient(circle_at_50%_50%,rgba(59,130,246,0.1),transparent_50%)]" />
+      {/* ÁREA DO MAPA LEAFLET */}
+      <div className="flex-1 relative m-4 rounded-3xl border border-white/5 overflow-hidden shadow-2xl z-0 min-h-[50vh]">
+        
+        {isAddMode && (
+          <div className="absolute top-4 left-1/2 -translate-x-1/2 z-[500] bg-blue-600 text-white px-5 py-2.5 rounded-full text-xs font-bold shadow-[0_0_20px_rgba(37,99,235,0.5)] flex items-center gap-2 animate-bounce pointer-events-none">
+            📍 Toque no local para mapear
           </div>
-        </div>
+        )}
 
-        <h2 className="text-lg text-slate-900 dark:text-white mb-4">Pontos de Alimentação</h2>
-
-        {/* Feeding Points List */}
-        <div className="space-y-3">
-          {feedingPoints.map((point) => (
-            <button
-              key={point.id}
-              onClick={() => setSelectedPoint(point.id)}
-              className="w-full p-4 bg-slate-50 dark:bg-white/5 backdrop-blur-sm border border-slate-200 dark:border-white/10 rounded-xl hover:bg-slate-100 dark:hover:bg-white/10 transition-all text-left"
-            >
-              <div className="flex items-start justify-between mb-2">
-                <h3 className="text-slate-900 dark:text-white">{point.name}</h3>
-                {point.warning && (
-                  <AlertTriangle size={20} className="text-amber-400 flex-shrink-0" />
-                )}
-              </div>
-              <p className="text-sm text-slate-600 dark:text-slate-400">Última vistoria: {point.lastInspection}</p>
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {/* Bottom Sheet */}
-      {selectedPoint && (
-        <div
-          className="fixed inset-0 bg-black/50 z-50 flex items-end"
-          onClick={() => setSelectedPoint(null)}
+        {/* A MÁGICA ESTÁ NO STYLE ABAIXO */}
+        <MapContainer 
+          center={CENTER_MAP} 
+          zoom={18} 
+          maxZoom={22} 
+          scrollWheelZoom={true}
+          zoomControl={false} 
+          style={{ position: "absolute", top: 0, left: 0, width: "100%", height: "100%" }} 
+          className={isAddMode ? 'cursor-crosshair' : ''}
         >
-          <div
-            className="w-full max-w-[390px] mx-auto bg-slate-100 dark:bg-slate-900 rounded-t-2xl p-6 pb-8 max-h-[80vh] overflow-y-auto"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="w-12 h-1 bg-slate-700 rounded-full mx-auto mb-6" />
-            <h2 className="text-xl text-slate-900 dark:text-white mb-6">
-              {feedingPoints.find(p => p.id === selectedPoint)?.name}
-            </h2>
+          <TileLayer
+            attribution='&copy; Google Satélite'
+            url="https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}"
+            maxNativeZoom={21}
+            maxZoom={22}
+          />
+          
+          <MapClickHandler />
 
-            {/* Checkboxes */}
-            <div className="space-y-4 mb-6">
-              <label className="flex items-center gap-3 p-4 bg-slate-50 dark:bg-white/5 border border-slate-200 dark:border-white/10 rounded-lg cursor-pointer hover:bg-slate-100 dark:hover:bg-white/10 transition-colors">
-                <input
-                  type="checkbox"
-                  checked={formData.feeding}
-                  onChange={(e) => setFormData({ ...formData, feeding: e.target.checked })}
-                  className="w-5 h-5 rounded border-white/20 bg-slate-50 dark:bg-white/5 text-blue-600 focus:ring-2 focus:ring-blue-600"
-                />
-                <span className="text-slate-900 dark:text-white">Alimentação realizada</span>
-              </label>
-
-              <label className="flex items-center gap-3 p-4 bg-slate-50 dark:bg-white/5 border border-slate-200 dark:border-white/10 rounded-lg cursor-pointer hover:bg-slate-100 dark:hover:bg-white/10 transition-colors">
-                <input
-                  type="checkbox"
-                  checked={formData.water}
-                  onChange={(e) => setFormData({ ...formData, water: e.target.checked })}
-                  className="w-5 h-5 rounded border-white/20 bg-slate-50 dark:bg-white/5 text-blue-600 focus:ring-2 focus:ring-blue-600"
-                />
-                <span className="text-slate-900 dark:text-white">Troca de água</span>
-              </label>
-
-              <label className="flex items-center gap-3 p-4 bg-slate-50 dark:bg-white/5 border border-slate-200 dark:border-white/10 rounded-lg cursor-pointer hover:bg-slate-100 dark:hover:bg-white/10 transition-colors">
-                <input
-                  type="checkbox"
-                  checked={formData.cleaning}
-                  onChange={(e) => setFormData({ ...formData, cleaning: e.target.checked })}
-                  className="w-5 h-5 rounded border-white/20 bg-slate-50 dark:bg-white/5 text-blue-600 focus:ring-2 focus:ring-blue-600"
-                />
-                <span className="text-slate-900 dark:text-white">Limpeza</span>
-              </label>
-
-              <label className="flex items-center gap-3 p-4 bg-slate-50 dark:bg-white/5 border border-slate-200 dark:border-white/10 rounded-lg cursor-pointer hover:bg-slate-100 dark:hover:bg-white/10 transition-colors">
-                <input
-                  type="checkbox"
-                  checked={formData.maintenance}
-                  onChange={(e) => setFormData({ ...formData, maintenance: e.target.checked })}
-                  className="w-5 h-5 rounded border-white/20 bg-slate-50 dark:bg-white/5 text-blue-600 focus:ring-2 focus:ring-blue-600"
-                />
-                <span className="text-slate-900 dark:text-white">Manutenção</span>
-              </label>
-            </div>
-
-            {/* Date/Time */}
-            <div className="mb-4">
-              <label className="block text-sm text-slate-700 dark:text-slate-300 mb-2">Data/Hora</label>
-              <input
-                type="datetime-local"
-                defaultValue={new Date().toISOString().slice(0, 16)}
-                className="w-full h-12 px-4 bg-slate-50 dark:bg-white/5 border border-slate-200 dark:border-white/10 rounded-lg text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
-              />
-            </div>
-
-            {/* Observations */}
-            <div className="mb-6">
-              <label className="block text-sm text-slate-700 dark:text-slate-300 mb-2">Observações (opcional)</label>
-              <textarea
-                value={formData.observations}
-                onChange={(e) => setFormData({ ...formData, observations: e.target.value })}
-                placeholder="Adicione observações sobre a vistoria..."
-                className="w-full h-24 px-4 py-3 bg-slate-50 dark:bg-white/5 border border-slate-200 dark:border-white/10 rounded-lg text-slate-900 dark:text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-600 resize-none"
-              />
-            </div>
-
-            <button
-              onClick={handleSubmit}
-              className="w-full h-12 bg-blue-600 hover:bg-blue-700 text-slate-900 dark:text-white rounded-lg transition-colors"
-            >
-              Registrar
-            </button>
+          {points.map((point) => (
+            <Marker 
+              key={point.id} 
+              position={point.position} 
+              icon={point.type === "Água" ? icons.water : icons.food}
+              eventHandlers={{
+                click: () => setSelectedPoint(point),
+              }}
+            />
+          ))}
+        </MapContainer>
+        
+        {loading && (
+          <div className="absolute inset-0 z-[400] bg-[#020617]/50 flex flex-col items-center justify-center backdrop-blur-sm">
+            <Loader2 className="w-8 h-8 text-emerald-500 animate-spin mb-4" />
+            <p className="text-xs font-bold text-slate-300">Sincronizando satélite...</p>
           </div>
-        </div>
-      )}
+        )}
+      </div>
+
+      <div className="px-6 mb-4 z-10">
+        <p className="text-[10px] text-center font-bold text-slate-500 uppercase tracking-widest">
+          Toque nos ícones para reabastecer suprimentos
+        </p>
+      </div>
+
+      {/* --- MODAL 1: REGISTAR ABASTECIMENTO (CHECK-IN) --- */}
+      <AnimatePresence>
+        {selectedPoint && (
+          <div className="fixed inset-0 z-[2000] flex items-end justify-center px-4 pb-4" style={{ backgroundColor: "rgba(2,6,23,0.7)", backdropFilter: "blur(8px)" }} onClick={() => setSelectedPoint(null)}>
+            <motion.div 
+              initial={{ y: "100%" }} animate={{ y: 0 }} exit={{ y: "100%" }} transition={{ type: "spring", damping: 25, stiffness: 200 }}
+              className="w-full max-w-[390px] bg-slate-900 border border-white/10 rounded-3xl p-6 shadow-2xl relative"
+              onClick={e => e.stopPropagation()}
+            >
+              <button onClick={() => setSelectedPoint(null)} className="absolute top-4 right-4 w-8 h-8 bg-white/5 hover:bg-rose-500/20 text-slate-400 hover:text-rose-400 rounded-full flex items-center justify-center transition-colors">
+                <X className="w-4 h-4" />
+              </button>
+
+              {successRefill ? (
+                <div className="flex flex-col items-center text-center py-8">
+                  <div className="w-16 h-16 rounded-full bg-emerald-500/20 border border-emerald-500/30 flex items-center justify-center mb-4">
+                    <CheckCircle2 className="w-8 h-8 text-emerald-400" />
+                  </div>
+                  <h3 className="text-xl font-black text-white mb-2">Check-in Registado!</h3>
+                  <p className="text-xs text-slate-400 leading-relaxed">Histórico atualizado. O gestor já consegue visualizar esta ação no mapa de controle.</p>
+                </div>
+              ) : (
+                <>
+                  <div className="flex items-center gap-3 mb-6 pr-8">
+                    <div className="w-12 h-12 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400 shrink-0">
+                      <MapPin className="w-6 h-6" />
+                    </div>
+                    <div>
+                      <h3 className="text-lg font-black text-white leading-tight">{selectedPoint.name}</h3>
+                      <p className="text-[10px] font-bold text-slate-500 uppercase tracking-widest mt-0.5">Ponto de {selectedPoint.type}</p>
+                    </div>
+                  </div>
+
+                  <div className="space-y-5">
+                    <div>
+                      <p className="text-[10px] font-black text-slate-500 uppercase tracking-widest mb-2.5">O que realizou neste ponto?</p>
+                      <div className="grid grid-cols-2 gap-3">
+                        <button 
+                          onClick={() => setRefillForm(f => ({ ...f, foodAdded: !f.foodAdded }))}
+                          className={`py-4 rounded-2xl font-bold text-sm transition-all flex flex-col items-center justify-center gap-2 border ${
+                            refillForm.foodAdded ? "bg-emerald-600/20 border-emerald-500/50 text-emerald-400" : "bg-slate-950 border-white/5 text-slate-400 hover:bg-white/5"
+                          }`}
+                        >
+                          <Wheat className="w-6 h-6" />
+                          Abasteci Ração
+                        </button>
+                        <button 
+                          onClick={() => setRefillForm(f => ({ ...f, waterAdded: !f.waterAdded }))}
+                          className={`py-4 rounded-2xl font-bold text-sm transition-all flex flex-col items-center justify-center gap-2 border ${
+                            refillForm.waterAdded ? "bg-blue-600/20 border-blue-500/50 text-blue-400" : "bg-slate-950 border-white/5 text-slate-400 hover:bg-white/5"
+                          }`}
+                        >
+                          <Droplet className="w-6 h-6" />
+                          Renovei a Água
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-col gap-1.5">
+                      <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest flex items-center gap-2">
+                        <FileText className="w-3 h-3" /> Relatório de Campo / Observação
+                      </label>
+                      <textarea 
+                        value={refillForm.note} onChange={e => setRefillForm({ ...refillForm, note: e.target.value })}
+                        rows={2} placeholder="Ex: Limpeza efetuada, local em bom estado..." 
+                        className="w-full bg-slate-950 border border-white/10 focus:border-emerald-500 rounded-xl px-4 py-3 text-white text-sm outline-none transition-colors resize-none" 
+                      />
+                    </div>
+
+                    <button 
+                      onClick={handleSaveRefill} 
+                      disabled={isSubmittingRefill || (!refillForm.foodAdded && !refillForm.waterAdded && !refillForm.note)}
+                      className="w-full bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white py-4 rounded-2xl font-black text-sm transition-all flex items-center justify-center gap-2 shadow-lg"
+                    >
+                      {isSubmittingRefill ? <Loader2 className="w-5 h-5 animate-spin" /> : <History className="w-5 h-5" />}
+                      Confirmar Verificação
+                    </button>
+                  </div>
+                </>
+              )}
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* --- MODAL 2: SOLICITAR NOVO PONTO --- */}
+      <AnimatePresence>
+        {isAddingPoint && clickCoords && (
+          <div className="fixed inset-0 z-[2000] flex items-end justify-center px-4 pb-4" style={{ backgroundColor: "rgba(2,6,23,0.7)", backdropFilter: "blur(8px)" }} onClick={() => setIsAddingPoint(false)}>
+            <motion.div 
+              initial={{ y: "100%" }} animate={{ y: 0 }} exit={{ y: "100%" }} transition={{ type: "spring", damping: 25, stiffness: 200 }}
+              className="w-full max-w-[390px] bg-slate-900 border border-white/10 rounded-3xl p-6 shadow-2xl relative"
+              onClick={e => e.stopPropagation()}
+            >
+              <button onClick={() => setIsAddingPoint(false)} className="absolute top-4 right-4 w-8 h-8 bg-white/5 hover:bg-rose-500/20 text-slate-400 hover:text-rose-400 rounded-full flex items-center justify-center transition-colors">
+                <X className="w-4 h-4" />
+              </button>
+
+              {successNew ? (
+                <div className="flex flex-col items-center text-center py-8">
+                  <div className="w-16 h-16 rounded-full bg-emerald-500/20 border border-emerald-500/30 flex items-center justify-center mb-4">
+                    <CheckCircle2 className="w-8 h-8 text-emerald-400" />
+                  </div>
+                  <h3 className="text-xl font-black text-white mb-2">Solicitação Enviada!</h3>
+                  <p className="text-xs text-slate-400 leading-relaxed">Ponto de coordenadas gravado. Aguarda validação da coordenação para surgir no mapa oficial.</p>
+                </div>
+              ) : (
+                <>
+                  <div className="mb-6 pr-8">
+                    <h3 className="text-lg font-black text-white leading-tight">Mapear Novo Ponto</h3>
+                    <p className="text-[10px] font-bold text-slate-500 uppercase tracking-widest mt-1 flex items-center gap-1.5">
+                      <AlertCircle className="w-3 h-3 text-blue-400" /> Requer Validação
+                    </p>
+                  </div>
+
+                  <div className="space-y-4">
+                    <div className="flex flex-col gap-1.5">
+                      <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest">Nome da Estação *</label>
+                      <input 
+                        value={newPointForm.name} onChange={e => setNewPointForm({ ...newPointForm, name: e.target.value })}
+                        type="text" placeholder="Ex: Atrás do Bloco de Psicologia" 
+                        className="w-full bg-slate-950 border border-white/10 focus:border-emerald-500 rounded-xl px-4 py-3 text-white text-sm outline-none transition-colors" 
+                      />
+                    </div>
+                    
+                    <div className="flex flex-col gap-1.5">
+                      <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest">Tipo de Estrutura *</label>
+                      <select 
+                        value={newPointForm.type} onChange={e => setNewPointForm({ ...newPointForm, type: e.target.value })}
+                        className="w-full bg-slate-950 border border-white/10 focus:border-emerald-500 rounded-xl px-4 py-3 text-white text-sm outline-none transition-colors"
+                      >
+                        <option value="Ambos">Comida e Água</option>
+                        <option value="Ração">Apenas Cocho de Ração</option>
+                        <option value="Água">Apenas Bebedouro</option>
+                      </select>
+                    </div>
+
+                    <div className="flex flex-col gap-1.5">
+                      <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest">Descrição / Ponto de Referência</label>
+                      <textarea 
+                        value={newPointForm.description} onChange={e => setNewPointForm({ ...newPointForm, description: e.target.value })}
+                        rows={2} placeholder="Próximo aos aparelhos de ar-condicionado..." 
+                        className="w-full bg-slate-950 border border-white/10 focus:border-emerald-500 rounded-xl px-4 py-3 text-white text-sm outline-none transition-colors resize-none" 
+                      />
+                    </div>
+
+                    <button 
+                      onClick={handleRequestNewPoint} 
+                      disabled={isSubmittingNew || !newPointForm.name}
+                      className="w-full mt-2 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white py-4 rounded-2xl font-black text-sm transition-all flex items-center justify-center gap-2 shadow-lg"
+                    >
+                      {isSubmittingNew ? <Loader2 className="w-5 h-5 animate-spin" /> : <Send className="w-5 h-5" />}
+                      Solicitar Inclusão
+                    </button>
+                  </div>
+                </>
+              )}
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
     </div>
   );
 }

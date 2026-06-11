@@ -1,36 +1,37 @@
 import { defineConfig } from 'vite'
-import path from 'path'
-import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
-
-
-function figmaAssetResolver() {
-  return {
-    name: 'figma-asset-resolver',
-    resolveId(id) {
-      if (id.startsWith('figma:asset/')) {
-        const filename = id.replace('figma:asset/', '')
-        return path.resolve(__dirname, 'src/assets', filename)
-      }
-    },
-  }
-}
+import { VitePWA } from 'vite-plugin-pwa'
 
 export default defineConfig({
   plugins: [
-    figmaAssetResolver(),
-    // The React and Tailwind plugins are both required for Make, even if
-    // Tailwind is not being actively used – do not remove them
     react(),
-    tailwindcss(),
-  ],
-  resolve: {
-    alias: {
-      // Alias @ to the src directory
-      '@': path.resolve(__dirname, './src'),
-    },
-  },
-
-  // File types to support raw imports. Never add .css, .tsx, or .ts files to this.
-  assetsInclude: ['**/*.svg', '**/*.csv'],
+    VitePWA({
+      registerType: 'autoUpdate',
+      devOptions: {
+        enabled: true // Permite testar o PWA mesmo rodando no localhost (npm run dev)
+      },
+      manifest: {
+        name: 'CampusPet Voluntário',
+        short_name: 'CampusPet',
+        description: 'Aplicativo de campo para voluntários e cuidadores do CampusPet.',
+        theme_color: '#020617', // A cor de fundo principal do nosso app
+        background_color: '#020617',
+        display: 'standalone', // Faz com que abra em tela cheia, sem a barra do navegador
+        orientation: 'portrait', // Trava em pé no celular
+        icons: [
+          {
+            src: '/icon-192.png',
+            sizes: '192x192',
+            type: 'image/png'
+          },
+          {
+            src: '/icon-512.png',
+            sizes: '512x512',
+            type: 'image/png',
+            purpose: 'any maskable'
+          }
+        ]
+      }
+    })
+  ]
 })

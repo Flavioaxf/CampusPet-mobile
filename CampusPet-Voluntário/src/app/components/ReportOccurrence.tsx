@@ -1,146 +1,189 @@
-import { useState } from "react";
-import { useNavigate } from "react-router";
-import { ArrowLeft, Heart, AlertCircle, ShoppingBag, Droplet, PawPrint, MoreHorizontal, Camera, MapPin, Check } from "lucide-react";
+import { useState, useEffect } from "react";
+import { useNavigate } from "react-router-dom";
+import { 
+  ArrowLeft, AlertTriangle, Send, Loader2, 
+  CheckCircle2, PawPrint, MapPin, FileText 
+} from "lucide-react";
+import { collection, getDocs, addDoc } from "firebase/firestore";
+import { db, auth } from "../../lib/firebase";
 
 export function ReportOccurrence() {
   const navigate = useNavigate();
-  const [selectedType, setSelectedType] = useState<string | null>(null);
-  const [observations, setObservations] = useState("");
-  const [submitted, setSubmitted] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isSuccess, setIsSuccess] = useState(false);
+  
+  // Lista de animais para o Select
+  const [animals, setAnimals] = useState<{ id: string; name: string }[]>([]);
 
-  const occurrenceTypes = [
-    { id: "injured", icon: Heart, label: "Animal ferido", color: "rose" },
-    { id: "suffering", icon: AlertCircle, label: "Animal em sofrimento", color: "rose" },
-    { id: "food", icon: ShoppingBag, label: "Falta de ração", color: "amber" },
-    { id: "water", icon: Droplet, label: "Bebedouro danificado", color: "amber" },
-    { id: "abandon", icon: PawPrint, label: "Abandono de novos animais", color: "blue" },
-    { id: "other", icon: MoreHorizontal, label: "Outro", color: "slate" },
-  ];
+  const [formData, setFormData] = useState({
+    animalId: "",
+    tipo: "Ferimento / Doença",
+    localizacao: "",
+    descricao: ""
+  });
 
-  const colorClasses = {
-    rose: "bg-rose-600/20 border-rose-600/30 text-rose-400",
-    amber: "bg-amber-600/20 border-amber-600/30 text-amber-400",
-    blue: "bg-blue-600/20 border-blue-600/30 text-blue-400",
-    slate: "bg-slate-600/20 border-slate-600/30 text-slate-600 dark:text-slate-400",
-  };
+  useEffect(() => {
+    const fetchAnimals = async () => {
+      try {
+        const snap = await getDocs(collection(db, "animais"));
+        const loaded = snap.docs.map(doc => ({ id: doc.id, name: doc.data().name || "Sem Nome" }));
+        loaded.sort((a, b) => a.name.localeCompare(b.name));
+        setAnimals(loaded);
+      } catch (e) {
+        console.error(e);
+      }
+    };
+    fetchAnimals();
+  }, []);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setSubmitted(true);
+    setIsSubmitting(true);
+    try {
+      const user = auth.currentUser;
+      const userName = user?.displayName || user?.email || "Voluntário em Campo";
+
+      // Obter o nome do animal para facilitar a leitura no back-office
+      const animalName = animals.find(a => a.id === formData.animalId)?.name || "Nenhum animal associado";
+
+      // Grava na coleção "denuncias" (que alimenta os alertas do Admin e do Home)
+      await addDoc(collection(db, "denuncias"), {
+        localizacao: formData.localizacao,
+        descricao: `[${formData.tipo}] - Animal: ${animalName}. ${formData.descricao}`,
+        data: new Date().toISOString(),
+        status: "Pendente",
+        author: userName,
+        animalId: formData.animalId // Guarda o ID para o Admin poder clicar e ver a ficha médica
+      });
+
+      setIsSuccess(true);
+      setTimeout(() => {
+        navigate("/"); // Volta para o início após 3 segundos
+      }, 3000);
+    } catch (error) {
+      console.error("Erro ao registrar ocorrência:", error);
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
-  if (submitted) {
+  if (isSuccess) {
     return (
-      <div className="flex flex-col items-center justify-center min-h-screen max-w-[390px] mx-auto px-6 bg-white dark:bg-slate-950">
-        <div className="w-20 h-20 rounded-full bg-emerald-400/20 border-2 border-emerald-400 flex items-center justify-center mb-6">
-          <Check size={40} className="text-emerald-400" />
+      <div className="min-h-screen bg-[#020617] flex flex-col items-center justify-center p-6 text-center">
+        <div className="w-20 h-20 rounded-full bg-emerald-500/20 border border-emerald-500/30 flex items-center justify-center mb-6 shadow-[0_0_30px_rgba(16,185,129,0.2)]">
+          <CheckCircle2 className="w-10 h-10 text-emerald-400" />
         </div>
-        <h1 className="text-2xl text-slate-900 dark:text-white mb-2 text-center">Gestor notificado!</h1>
-        <p className="text-slate-600 dark:text-slate-400 text-center mb-8">
-          A ocorrência foi reportada e o gestor será notificado imediatamente.
+        <h2 className="text-2xl font-black text-white mb-3">Ocorrência Registada!</h2>
+        <p className="text-slate-400 text-sm max-w-xs mx-auto leading-relaxed">
+          A equipa administrativa foi alertada e esta ocorrência já aparece no painel central de controlo do campus.
         </p>
-        <button
-          onClick={() => navigate("/")}
-          className="w-full h-12 bg-blue-600 hover:bg-blue-700 text-slate-900 dark:text-white rounded-lg transition-colors"
-        >
-          Voltar ao Início
-        </button>
       </div>
     );
   }
 
   return (
-    <div className="min-h-screen bg-white dark:bg-slate-950">
-      {/* Header */}
-      <div className="sticky top-0 bg-white dark:bg-slate-950 border-b border-slate-200 dark:border-white/10 px-4 py-4 flex items-center gap-3 z-10">
+    <div className="min-h-screen bg-[#020617] text-slate-200 pb-24 relative overflow-x-hidden">
+      {/* Efeito Visual Avermelhado de Alerta */}
+      <div className="absolute top-[10dvh] right-[-20vw] w-80 h-80 bg-rose-600/10 rounded-full blur-[100px] pointer-events-none"></div>
+
+      {/* HEADER */}
+      <header className="px-6 py-6 sticky top-0 bg-[#020617]/70 backdrop-blur-2xl z-40 border-b border-white/[0.03] flex items-center gap-4">
         <button
           onClick={() => navigate(-1)}
-          className="p-2 hover:bg-slate-50 dark:bg-white/5 rounded-lg transition-colors"
+          className="w-10 h-10 bg-white/5 border border-white/10 rounded-xl flex items-center justify-center text-slate-400 hover:text-white transition-all active:scale-95"
         >
-          <ArrowLeft size={24} className="text-slate-900 dark:text-white" />
+          <ArrowLeft className="w-5 h-5" />
         </button>
-        <h1 className="text-xl text-slate-900 dark:text-white">Reportar Ocorrência</h1>
-      </div>
+        <div>
+          <h1 className="text-xl font-black text-white tracking-tight">Reportar Ocorrência</h1>
+          <p className="text-[10px] font-bold text-slate-500 uppercase tracking-widest mt-0.5">Alerta de Emergência</p>
+        </div>
+      </header>
 
-      <form onSubmit={handleSubmit} className="px-4 py-6 pb-24">
-        {/* Occurrence Type Selector */}
-        <div className="mb-6">
-          <h2 className="text-lg text-slate-900 dark:text-white mb-4">Tipo de Ocorrência</h2>
-          <div className="grid grid-cols-2 gap-3">
-            {occurrenceTypes.map((type) => {
-              const Icon = type.icon;
-              const isSelected = selectedType === type.id;
-              return (
-                <button
-                  key={type.id}
-                  type="button"
-                  onClick={() => setSelectedType(type.id)}
-                  className={`h-28 p-4 rounded-xl border transition-all flex flex-col items-center justify-center gap-2 ${
-                    isSelected
-                      ? colorClasses[type.color as keyof typeof colorClasses]
-                      : "bg-slate-50 dark:bg-white/5 border-slate-200 dark:border-white/10 text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-white/10"
-                  }`}
-                >
-                  <Icon size={28} />
-                  <span className="text-sm text-center">{type.label}</span>
-                </button>
-              );
-            })}
-          </div>
+      <div className="p-5 max-w-md mx-auto relative z-10 space-y-6">
+        
+        <div className="bg-rose-500/10 border border-rose-500/20 rounded-xl p-4 flex items-start gap-3">
+          <AlertTriangle className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
+          <p className="text-xs text-rose-300/90 leading-relaxed font-medium">
+            Use este formulário para relatar animais feridos, doentes, fugas, situações de agressividade ou infrações no campus.
+          </p>
         </div>
 
-        {/* Location */}
-        <div className="mb-6">
-          <h2 className="text-lg text-slate-900 dark:text-white mb-4">Localização</h2>
-          <div className="p-4 bg-slate-50 dark:bg-white/5 backdrop-blur-sm border border-slate-200 dark:border-white/10 rounded-xl flex items-center gap-3">
-            <MapPin size={20} className="text-blue-400 flex-shrink-0" />
-            <div className="flex-1">
-              <p className="text-slate-900 dark:text-white text-sm">Biblioteca - Lateral</p>
-              <p className="text-xs text-slate-600 dark:text-slate-400">Auto-detectado</p>
+        <form onSubmit={handleSubmit} className="space-y-6">
+          <div className="bg-slate-900/50 backdrop-blur-md border border-white/5 rounded-2xl p-5 space-y-4">
+            
+            <div className="flex flex-col gap-1.5">
+              <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest flex items-center gap-2">
+                <AlertTriangle className="w-3 h-3 text-rose-500" /> Tipo de Ocorrência *
+              </label>
+              <select
+                required
+                value={formData.tipo}
+                onChange={e => setFormData({ ...formData, tipo: e.target.value })}
+                className="w-full bg-slate-950/50 border border-white/10 focus:border-rose-500 rounded-xl px-4 py-3 text-white text-sm outline-none transition-colors"
+              >
+                <option value="Ferimento / Doença">Ferimento / Doença</option>
+                <option value="Fuga / Desaparecimento">Fuga / Desaparecimento</option>
+                <option value="Abandono Recente">Abandono Recente no Campus</option>
+                <option value="Comportamento Agressivo">Comportamento Agressivo</option>
+                <option value="Infração (Maus tratos)">Infração (Maus tratos)</option>
+                <option value="Outro">Outro</option>
+              </select>
             </div>
-            <button
-              type="button"
-              className="px-3 py-1 bg-blue-600/20 text-blue-400 rounded-lg hover:bg-blue-600/30 transition-colors text-sm"
-            >
-              Alterar
-            </button>
+
+            <div className="flex flex-col gap-1.5">
+              <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest flex items-center gap-2">
+                <PawPrint className="w-3 h-3 text-blue-400" /> Animal Envolvido (Se aplicável)
+              </label>
+              <select
+                value={formData.animalId}
+                onChange={e => setFormData({ ...formData, animalId: e.target.value })}
+                className="w-full bg-slate-950/50 border border-white/10 focus:border-blue-500 rounded-xl px-4 py-3 text-white text-sm outline-none transition-colors"
+              >
+                <option value="">Não sei / Animal não cadastrado</option>
+                {animals.map(a => (
+                  <option key={a.id} value={a.id}>{a.name}</option>
+                ))}
+              </select>
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest flex items-center gap-2">
+                <MapPin className="w-3 h-3 text-emerald-400" /> Localização Exata *
+              </label>
+              <input
+                required
+                type="text"
+                value={formData.localizacao}
+                onChange={e => setFormData({ ...formData, localizacao: e.target.value })}
+                placeholder="Ex: Estacionamento do Bloco F..."
+                className="w-full bg-slate-950/50 border border-white/10 focus:border-emerald-500 rounded-xl px-4 py-3 text-white text-sm outline-none transition-colors"
+              />
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest flex items-center gap-2">
+                <FileText className="w-3 h-3 text-slate-400" /> Detalhes da Situação *
+              </label>
+              <textarea
+                required
+                rows={4}
+                value={formData.descricao}
+                onChange={e => setFormData({ ...formData, descricao: e.target.value })}
+                placeholder="Descreva o estado do animal, a gravidade e quaisquer outros detalhes visíveis."
+                className="w-full bg-slate-950/50 border border-white/10 focus:border-rose-500 rounded-xl px-4 py-3 text-white text-sm outline-none transition-colors resize-none"
+              />
+            </div>
           </div>
-        </div>
 
-        {/* Photo */}
-        <div className="mb-6">
-          <h2 className="text-lg text-slate-900 dark:text-white mb-4">Foto (opcional)</h2>
           <button
-            type="button"
-            className="w-full h-32 bg-slate-50 dark:bg-white/5 border-2 border-dashed border-white/20 rounded-xl flex flex-col items-center justify-center gap-2 hover:bg-slate-100 dark:hover:bg-white/10 transition-colors"
+            type="submit" disabled={isSubmitting}
+            className="w-full bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white py-4 rounded-2xl font-black text-sm transition-all flex items-center justify-center gap-2 shadow-lg shadow-rose-600/20 active:scale-95"
           >
-            <Camera size={32} className="text-slate-600 dark:text-slate-400" />
-            <span className="text-sm text-slate-600 dark:text-slate-400">Adicionar foto</span>
+            {isSubmitting ? <Loader2 className="w-5 h-5 animate-spin" /> : <Send className="w-5 h-5" />}
+            Emitir Alerta de Emergência
           </button>
-        </div>
-
-        {/* Observations */}
-        <div className="mb-6">
-          <h2 className="text-lg text-slate-900 dark:text-white mb-4">Observações</h2>
-          <textarea
-            value={observations}
-            onChange={(e) => setObservations(e.target.value)}
-            placeholder="Descreva os detalhes da ocorrência..."
-            className="w-full h-32 px-4 py-3 bg-slate-50 dark:bg-white/5 border border-slate-200 dark:border-white/10 rounded-lg text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-600 resize-none"
-            required
-          />
-        </div>
-      </form>
-
-      {/* Sticky Bottom Button */}
-      <div className="fixed bottom-20 left-0 right-0 max-w-[390px] mx-auto px-4 pb-4 bg-gradient-to-t from-white dark:from-slate-950 via-white dark:via-slate-950 to-transparent pt-4">
-        <button
-          onClick={handleSubmit}
-          disabled={!selectedType}
-          className="w-full h-12 bg-rose-400 hover:bg-rose-500 disabled:bg-slate-300 dark:disabled:bg-slate-700 disabled:text-slate-500 text-slate-950 rounded-lg transition-colors font-medium"
-        >
-          Reportar Agora
-        </button>
+        </form>
       </div>
     </div>
   );
