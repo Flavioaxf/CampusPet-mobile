@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { Outlet, useLocation, useNavigate } from "react-router-dom";
-import { Home, PawPrint, Clipboard, Bell, Loader2 } from "lucide-react";
+import { Home, PawPrint, Clipboard, Bell, Loader2, User } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { onAuthStateChanged, signOut } from "firebase/auth"; // <-- Importamos o signOut
 import { auth } from "../../lib/firebase";
@@ -56,6 +56,7 @@ export function Root() {
     { path: "/animals", icon: PawPrint, label: "Animais" },
     { path: "/inspection", icon: Clipboard, label: "Campo" },
     { path: "/notifications", icon: Bell, label: "Notificações" },
+    { path: "/perfil", icon: User, label: "Perfil" },
   ];
 
   if (isAuthChecking) {

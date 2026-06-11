@@ -7,7 +7,7 @@ import {
   Clock, X, Calendar, Edit2,
   User, MapPin, Send
 } from "lucide-react";
-import { doc, getDoc, collection, getDocs, addDoc } from "firebase/firestore";
+import { doc, getDoc, collection, getDocs, addDoc, updateDoc } from "firebase/firestore";
 import { db, auth } from "../../lib/firebase";
 
 // ─── Tipos ────────────────────────────────────────────────────────────────────
@@ -34,16 +34,23 @@ interface Animal {
 interface Vaccine {
   id?: string;
   name: string;
+  nome?: string;
   date: string;
+  dataAplicacao?: any;
   next: string;
+  dataProximaDose?: any;
 }
 
 interface Treatment {
   id?: string;
   name: string;
   period: string;
+  periodType?: string;
+  periodQty?: number;
   status: string;
   startDate?: string;
+  proximaDose?: string;
+  historicoAplicacoes?: string[];
 }
 
 interface Expense {
@@ -153,13 +160,92 @@ function BottomSheet({ title, onClose, children }: {
 
 // ─── ABA: SAÚDE ───────────────────────────────────────────────────────────────
 
+// ─── HELPER FUNCTIONS PARA TRATAMENTO ─────────────────────────────────────────
+
+const getInitialBaseDate = (startDateStr: string): string => {
+  if (!startDateStr) return new Date().toISOString();
+  const parts = startDateStr.split('-');
+  if (parts.length === 3) {
+    const year = parseInt(parts[0], 10);
+    const month = parseInt(parts[1], 10) - 1;
+    const day = parseInt(parts[2], 10);
+    const d = new Date();
+    d.setFullYear(year, month, day);
+    return d.toISOString();
+  }
+  return new Date().toISOString();
+};
+
+const calculateNextDose = (baseDateStr: string, periodType: string, periodQty: number): string => {
+  const date = new Date(baseDateStr);
+  if (isNaN(date.getTime())) return new Date().toISOString();
+
+  switch (periodType) {
+    case "Hora":
+      date.setHours(date.getHours() + periodQty);
+      break;
+    case "Diário":
+      date.setDate(date.getDate() + periodQty);
+      break;
+    case "Semanal":
+      date.setDate(date.getDate() + periodQty * 7);
+      break;
+    case "Mensal":
+      date.setMonth(date.getMonth() + periodQty);
+      break;
+    default:
+      date.setDate(date.getDate() + 1);
+      break;
+  }
+  return date.toISOString();
+};
+
+const formatDateTime = (isoString?: string) => {
+  if (!isoString) return "—";
+  const date = new Date(isoString);
+  if (isNaN(date.getTime())) return "—";
+  return date.toLocaleString("pt-BR", {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+};
+
+const formatPeriod = (type: string, qty: number): string => {
+  const label = type === "Hora" ? "hora" : type === "Diário" ? "dia" : type === "Semanal" ? "semana" : "mês";
+  const plural = type === "Hora" ? "horas" : type === "Diário" ? "dias" : type === "Semanal" ? "semanas" : "meses";
+  return `A cada ${qty} ${qty > 1 ? plural : label}`;
+};
+
+const parseDateString = (val: any): string => {
+  if (!val) return "Não agendada";
+  let date: Date;
+  if (val instanceof Date) {
+    date = val;
+  } else if (typeof val.toDate === "function") {
+    date = val.toDate();
+  } else if (typeof val === "object" && typeof val.seconds === "number") {
+    date = new Date(val.seconds * 1000);
+  } else {
+    date = new Date(val);
+  }
+  
+  if (isNaN(date.getTime())) return "Não agendada";
+  
+  return date.toLocaleDateString("pt-BR");
+};
+
+// ─── ABA: SAÚDE ───────────────────────────────────────────────────────────────
+
 function HealthTab({ animalId, animal }: { animalId: string; animal: Animal }) {
   const [vaccines, setVaccines]     = useState<Vaccine[]>([]);
   const [treatments, setTreatments] = useState<Treatment[]>([]);
   const [loading, setLoading]       = useState(true);
   const [sheet, setSheet] = useState<"vaccine" | "treatment" | null>(null);
   const [vForm, setVForm] = useState({ name: "", date: "", next: "" });
-  const [tForm, setTForm] = useState({ name: "", period: "", startDate: "" });
+  const [tForm, setTForm] = useState({ name: "", periodType: "Diário", periodQty: 1, startDate: "" });
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -184,23 +270,90 @@ function HealthTab({ animalId, animal }: { animalId: string; animal: Animal }) {
     if (!vForm.name || !vForm.date) return;
     setSaving(true);
     try {
-      const ref = await addDoc(collection(db, "animais", animalId, "vacinas"), vForm);
-      setVaccines(v => [...v, { id: ref.id, ...vForm }]);
+      const vaccineData = {
+        name: vForm.name,
+        nome: vForm.name,
+        date: vForm.date,
+        dataAplicacao: vForm.date,
+        next: vForm.next || null,
+        dataProximaDose: vForm.next || null,
+        status: "Em dia"
+      };
+      const ref = await addDoc(collection(db, "animais", animalId, "vacinas"), vaccineData);
+      setVaccines(v => [...v, { id: ref.id, ...vaccineData }]);
       setVForm({ name: "", date: "", next: "" });
       setSheet(null);
     } finally { setSaving(false); }
   };
 
   const saveTreatment = async () => {
-    if (!tForm.name || !tForm.period) return;
+    if (!tForm.name || !tForm.periodQty) return;
     setSaving(true);
     try {
-      const data = { ...tForm, status: "Em andamento" };
+      const periodString = formatPeriod(tForm.periodType, Number(tForm.periodQty));
+      const baseDate = getInitialBaseDate(tForm.startDate);
+      const initialNextDose = calculateNextDose(baseDate, tForm.periodType, Number(tForm.periodQty));
+
+      const data = {
+        name: tForm.name,
+        periodType: tForm.periodType,
+        periodQty: Number(tForm.periodQty),
+        period: periodString,
+        startDate: tForm.startDate || new Date().toISOString().split('T')[0],
+        status: "Em andamento",
+        historicoAplicacoes: [],
+        proximaDose: initialNextDose
+      };
       const ref = await addDoc(collection(db, "animais", animalId, "tratamentos"), data);
       setTreatments(t => [...t, { id: ref.id, ...data }]);
-      setTForm({ name: "", period: "", startDate: "" });
+      setTForm({ name: "", periodType: "Diário", periodQty: 1, startDate: "" });
       setSheet(null);
     } finally { setSaving(false); }
+  };
+
+  const handleRegisterDose = async (t: Treatment) => {
+    if (!t.id) return;
+    try {
+      const nowStr = new Date().toISOString();
+      const currentHistory = t.historicoAplicacoes || [];
+      const updatedHistory = [...currentHistory, nowStr];
+      
+      const type = t.periodType || "Diário";
+      const qty = t.periodQty || 1;
+      const nextDoseStr = calculateNextDose(nowStr, type, qty);
+      
+      const treatmentRef = doc(db, "animais", animalId, "tratamentos", t.id);
+      await updateDoc(treatmentRef, {
+        historicoAplicacoes: updatedHistory,
+        proximaDose: nextDoseStr
+      });
+      
+      const user = auth.currentUser;
+      const userName = user?.displayName || user?.email || "Voluntário";
+      
+      await addDoc(collection(db, "notificacoes"), {
+        title: "Aviso Clínico: Dose Registrada",
+        message: `O voluntário ${userName} registrou uma dose de '${t.name}' para o animal '${animal.name}'. Próxima dose prevista para: ${formatDateTime(nextDoseStr)}.`,
+        type: "alerta",
+        read: false,
+        date: nowStr,
+        targetUser: "gestor"
+      });
+      
+      setTreatments(prev => prev.map(item => {
+        if (item.id === t.id) {
+          return {
+            ...item,
+            historicoAplicacoes: updatedHistory,
+            proximaDose: nextDoseStr
+          };
+        }
+        return item;
+      }));
+      
+    } catch (e) {
+      console.error("Erro ao registrar dose:", e);
+    }
   };
 
   if (loading) return <div className="flex justify-center py-16"><Loader2 className="w-7 h-7 text-blue-500 animate-spin" /></div>;
@@ -253,10 +406,10 @@ function HealthTab({ animalId, animal }: { animalId: string; animal: Animal }) {
           <div className="space-y-2.5">
             {vaccines.map((v, i) => (
               <Card key={v.id ?? i} className="flex flex-col gap-2">
-                <p className="text-white font-bold text-sm">{v.name}</p>
+                <p className="text-white font-bold text-sm">{v.name || v.nome || "Vacina"}</p>
                 <div className="flex justify-between text-xs">
-                  <span className="text-slate-500 flex items-center gap-1"><Calendar className="w-3 h-3" /> Aplicada: {v.date}</span>
-                  <span className="text-blue-400 flex items-center gap-1"><Clock className="w-3 h-3" /> Próxima: {v.next || "—"}</span>
+                  <span className="text-slate-500 flex items-center gap-1"><Calendar className="w-3 h-3" /> Aplicada: {parseDateString(v.dataAplicacao || v.date)}</span>
+                  <span className="text-blue-400 flex items-center gap-1"><Clock className="w-3 h-3" /> Próxima: {parseDateString(v.dataProximaDose || v.next)}</span>
                 </div>
               </Card>
             ))}
@@ -269,12 +422,45 @@ function HealthTab({ animalId, animal }: { animalId: string; animal: Animal }) {
         {treatments.length === 0 ? <Empty label="Nenhum tratamento ativo." /> : (
           <div className="space-y-2.5">
             {treatments.map((t, i) => (
-              <Card key={t.id ?? i} className="flex flex-col gap-2">
-                <p className="text-white font-bold text-sm">{t.name}</p>
-                <div className="flex justify-between text-xs">
-                  <span className="text-slate-500">Período: {t.period}</span>
-                  <span className={`font-bold ${t.status === "Em andamento" ? "text-amber-400" : "text-emerald-400"}`}>{t.status}</span>
+              <Card key={t.id ?? i} className="flex flex-col gap-3">
+                <div className="flex justify-between items-start">
+                  <div>
+                    <p className="text-white font-bold text-sm">{t.name}</p>
+                    <p className="text-slate-400 text-xs mt-1">Período: {t.period}</p>
+                  </div>
+                  <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${t.status === "Em andamento" ? "bg-amber-500/10 text-amber-400 border border-amber-500/20" : "bg-emerald-500/10 text-emerald-400 border border-emerald-500/20"}`}>
+                    {t.status}
+                  </span>
                 </div>
+                
+                <div className="border-t border-white/[0.03] pt-2 flex flex-col gap-1 text-[11px] text-slate-400">
+                  <div className="flex justify-between">
+                    <span>Início:</span>
+                    <span className="text-slate-300 font-semibold">{t.startDate ? new Date(t.startDate + "T00:00:00").toLocaleDateString("pt-BR") : "—"}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>Próxima Dose:</span>
+                    <span className="text-blue-400 font-semibold flex items-center gap-1">
+                      <Clock className="w-3.5 h-3.5 text-blue-400" />
+                      {formatDateTime(t.proximaDose)}
+                    </span>
+                  </div>
+                  {t.historicoAplicacoes && t.historicoAplicacoes.length > 0 && (
+                    <div className="flex justify-between">
+                      <span>Última dose:</span>
+                      <span className="text-emerald-400 font-semibold">
+                        {formatDateTime(t.historicoAplicacoes[t.historicoAplicacoes.length - 1])} ({t.historicoAplicacoes.length} aplicadas)
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                <button
+                  onClick={() => handleRegisterDose(t)}
+                  className="w-full bg-emerald-600 hover:bg-emerald-500 text-white py-2.5 rounded-xl font-bold text-xs transition-all flex items-center justify-center gap-1.5 shadow-md shadow-emerald-950/20 active:scale-[0.98] mt-1 cursor-pointer"
+                >
+                  ✔️ Registrar Dose Realizada
+                </button>
               </Card>
             ))}
           </div>
@@ -318,12 +504,26 @@ function HealthTab({ animalId, animal }: { animalId: string; animal: Animal }) {
                 placeholder="Ex: Antibiótico - Amoxicilina" type="text"
                 className="w-full bg-slate-800 border border-white/10 focus:border-blue-500 rounded-xl px-4 py-3 text-white text-sm outline-none transition-colors placeholder:text-slate-600" />
             </div>
-            <div className="flex flex-col gap-1.5">
-              <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest">Período *</label>
-              <input value={tForm.period} onChange={e => setTForm(f => ({...f, period: e.target.value}))}
-                placeholder="Ex: 7 dias, 2 semanas..." type="text"
-                className="w-full bg-slate-800 border border-white/10 focus:border-blue-500 rounded-xl px-4 py-3 text-white text-sm outline-none transition-colors placeholder:text-slate-600" />
+            
+            <div className="grid grid-cols-2 gap-3">
+              <div className="flex flex-col gap-1.5">
+                <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest">Tipo do Período *</label>
+                <select value={tForm.periodType} onChange={e => setTForm(f => ({...f, periodType: e.target.value}))}
+                  className="w-full bg-slate-800 border border-white/10 focus:border-blue-500 rounded-xl px-4 py-3 text-white text-sm outline-none transition-colors">
+                  <option value="Hora">Hora</option>
+                  <option value="Diário">Diário</option>
+                  <option value="Semanal">Semanal</option>
+                  <option value="Mensal">Mensal</option>
+                </select>
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest">Frequência / Qtd *</label>
+                <input value={tForm.periodQty} onChange={e => setTForm(f => ({...f, periodQty: Number(e.target.value)}))}
+                  placeholder="Ex: 8, 1..." type="number" min="1"
+                  className="w-full bg-slate-800 border border-white/10 focus:border-blue-500 rounded-xl px-4 py-3 text-white text-sm outline-none transition-colors placeholder:text-slate-600" />
+              </div>
             </div>
+
             <div className="flex flex-col gap-1.5">
               <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest">Data de início</label>
               <input value={tForm.startDate} onChange={e => setTForm(f => ({...f, startDate: e.target.value}))} type="date"
