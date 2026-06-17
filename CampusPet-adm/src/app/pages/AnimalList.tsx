@@ -1,10 +1,11 @@
 import { useState, useEffect } from "react";
 import { GlassCard } from "../components/GlassCard";
-import { Search, Plus, Grid, List, Eye, Edit, Skull, Heart, FileText, Loader2, X, Check, AlertTriangle, MessageSquare, Phone, Mail, User, CheckCircle2, XCircle } from "lucide-react";
+import { Search, Plus, Grid, List, Eye, Edit, Skull, Heart, FileText, Loader2, X, Check, AlertTriangle, MessageSquare, Phone, Mail, User, CheckCircle2, XCircle, RotateCcw } from "lucide-react";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { motion } from "motion/react";
 import { collection, getDocs, addDoc, doc, updateDoc, deleteDoc } from "firebase/firestore";
-import { db, auth } from "../../lib/firebase"; // <-- auth adicionado aqui
+import { db, auth } from "../../lib/firebase";
+import emailjs from '@emailjs/browser';
 
 // --- INTERFACES ---
 interface Animal {
@@ -26,7 +27,7 @@ interface Animal {
   adoptedDate?: string;
   adopter?: string;
   lastFollowUp?: string;
-  createdBy?: string; // <-- Campo de auditoria adicionado
+  createdBy?: string;
 }
 
 interface AdoptionRequest {
@@ -52,7 +53,6 @@ const itemVariants = {
   visible: { opacity: 1, scale: 1, transition: { type: "spring", stiffness: 300, damping: 30 } }
 };
 
-// --- FUNÇÃO PARA CORES DE STATUS ---
 const getStatusColor = (status: string) => {
   switch (status) {
     case 'Em cuidado': return 'bg-emerald-500/20 text-emerald-400';
@@ -96,7 +96,15 @@ export function AnimalList() {
   const [requestModalOpen, setRequestModalOpen] = useState(false);
   const [isProcessingRequest, setIsProcessingRequest] = useState(false);
   const [requestError, setRequestError] = useState<string | null>(null);
-  const [requestActionData, setRequestActionData] = useState<{requestId: string, action: 'Aprovada' | 'Rejeitada', animalId: string, adopterName: string} | null>(null);
+  
+  const [requestActionData, setRequestActionData] = useState<{
+    requestId: string, 
+    action: 'Aprovada' | 'Rejeitada', 
+    animalId: string, 
+    adopterName: string,
+    adopterEmail: string,
+    animalName: string
+  } | null>(null);
 
   const fetchAllData = async () => {
     setLoading(true);
@@ -125,12 +133,9 @@ export function AnimalList() {
 
   const pendingRequests = requests.filter(r => r.status === 'Pendente');
 
-  // --- AÇÕES DO ANIMAL COM AUDITORIA ---
   const handleSubmitAnimal = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsSubmitting(true);
-    
-    // Captura o gestor logado
     const gestorLogado = auth.currentUser?.email || "Sistema";
 
     try {
@@ -144,7 +149,7 @@ export function AnimalList() {
           ...newAnimal,
           gallery: [newAnimal.image],
           tag: null,
-          createdBy: gestorLogado // Injeta quem criou o registo
+          createdBy: gestorLogado 
         });
       }
       setIsAddModalOpen(false);
@@ -186,10 +191,25 @@ export function AnimalList() {
     }
   };
 
-  const handleRequestAction = (requestId: string, action: 'Aprovada' | 'Rejeitada', animalId?: string, adopterName?: string) => {
+  const confirmRevertAdoption = async (animalId: string) => {
+    if (window.confirm("⚠️ Tem a certeza que deseja desfazer esta adoção? O animal voltará para a lista de adoção do abrigo.")) {
+      try {
+        await updateDoc(doc(db, 'animais', animalId), {
+          status: 'Para Adoção',
+          adopter: '',
+          adoptedDate: ''
+        });
+        fetchAllData(); 
+      } catch (error) {
+        console.error("Erro ao reverter adoção:", error);
+      }
+    }
+  };
+
+  const handleRequestAction = (requestId: string, action: 'Aprovada' | 'Rejeitada', animalId: string, adopterName: string, adopterEmail: string, animalName: string) => {
     setRequestError(null); 
     setRequestActionData({ 
-      requestId, action, animalId: animalId || '', adopterName: adopterName || 'Desconhecido' 
+      requestId, action, animalId, adopterName, adopterEmail, animalName 
     });
     setRequestModalOpen(true);
   };
@@ -199,7 +219,7 @@ export function AnimalList() {
     setIsProcessingRequest(true);
     setRequestError(null);
     
-    const { requestId, action, animalId, adopterName } = requestActionData;
+    const { requestId, action, animalId, adopterName, adopterEmail, animalName } = requestActionData;
     
     try {
       await updateDoc(doc(db, 'formularios_adocao', requestId), { status: action });
@@ -212,13 +232,35 @@ export function AnimalList() {
           adoptedDate: hoje
         });
       }
+
+      if (adopterEmail) {
+        const mensagem_extra = action === 'Aprovada'
+          ? 'Dirija-se à UERN (Campus Avançado de Natal) - Sala da Coordenação do CampusPet, de Segunda a Sexta, das 08h às 17h. Traga documento de identificação com foto e caixa de transporte (para gatos) ou coleira/guia (para cães). O Termo de Adoção Responsável será assinado no local.'
+          : 'As nossas avaliações levam em conta as necessidades específicas de saúde, espaço e comportamento de cada animal. Esta decisão não impede que se candidate futuramente para adotar outro pet que se encaixe melhor no seu perfil e rotina.';
+
+        const templateParams = {
+          user_email: adopterEmail,
+          to_name: adopterName,
+          animal_name: animalName,
+          action_status: action === 'Aprovada' ? 'APROVADO ✅' : 'NÃO APROVADO ❌',
+          mensagem_extra,
+        };
+
+        await emailjs.send(
+          'REMOVIDO',
+          'REMOVIDO',
+          templateParams,
+          'REMOVIDO'
+        );
+      }
       
       await fetchAllData(); 
       setRequestModalOpen(false);
       setRequestActionData(null);
-    } catch (error) {
+    } catch (error: any) {
       console.error("Erro ao processar solicitação:", error);
-      setRequestError("Ocorreu um erro de comunicação com a base de dados. Tente novamente.");
+      const msg = error?.text || error?.message || JSON.stringify(error);
+      setRequestError(`Erro ao enviar e-mail: ${msg}`);
     } finally {
       setIsProcessingRequest(false);
     }
@@ -293,10 +335,10 @@ export function AnimalList() {
                         </div>
 
                         <div className="flex gap-3">
-                          <button onClick={() => handleRequestAction(req.id, 'Aprovada', req.animalId, req.nomeCandidato)} className="flex-1 py-2.5 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border border-emerald-500/20 font-bold rounded-xl flex items-center justify-center gap-2 transition-colors cursor-pointer">
+                          <button onClick={() => handleRequestAction(req.id, 'Aprovada', req.animalId, req.nomeCandidato, req.email, req.animalName)} className="flex-1 py-2.5 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border border-emerald-500/20 font-bold rounded-xl flex items-center justify-center gap-2 transition-colors cursor-pointer">
                             <CheckCircle2 className="w-4 h-4" /> Aprovar
                           </button>
-                          <button onClick={() => handleRequestAction(req.id, 'Rejeitada', req.animalId, req.nomeCandidato)} className="flex-1 py-2.5 bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/20 font-bold rounded-xl flex items-center justify-center gap-2 transition-colors cursor-pointer">
+                          <button onClick={() => handleRequestAction(req.id, 'Rejeitada', req.animalId, req.nomeCandidato, req.email, req.animalName)} className="flex-1 py-2.5 bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/20 font-bold rounded-xl flex items-center justify-center gap-2 transition-colors cursor-pointer">
                             <XCircle className="w-4 h-4" /> Rejeitar
                           </button>
                         </div>
@@ -336,9 +378,19 @@ export function AnimalList() {
                         </span>
                       </div>
 
-                      <Link to={`/animais/${animal.id}`} className="w-full px-3 py-3 bg-slate-800 hover:bg-blue-600 border border-white/5 hover:border-blue-500 text-white rounded-xl flex items-center justify-center gap-2 text-sm font-bold transition-colors shadow-lg">
-                        <Heart className="w-4 h-4" /> Ver Prontuário Completo
-                      </Link>
+                      <div className="flex gap-2">
+                        <Link to={`/animais/${animal.id}`} className="flex-1 px-3 py-3 bg-slate-800 hover:bg-blue-600 border border-white/5 hover:border-blue-500 text-white rounded-xl flex items-center justify-center gap-2 text-sm font-bold transition-colors shadow-lg">
+                          <Heart className="w-4 h-4" /> Prontuário
+                        </Link>
+                        <button 
+                          onClick={() => confirmRevertAdoption(animal.id)} 
+                          className="px-4 py-3 bg-slate-800 hover:bg-amber-500/20 border border-white/5 hover:border-amber-500/50 text-slate-400 hover:text-amber-400 rounded-xl flex items-center justify-center transition-colors shadow-lg"
+                          title="Desfazer Adoção"
+                        >
+                          <RotateCcw className="w-5 h-5" />
+                        </button>
+                      </div>
+
                     </div>
                   </GlassCard>
                 </motion.div>
@@ -409,7 +461,6 @@ export function AnimalList() {
                         <div className="flex-1 min-w-0">
                           <h3 className="text-xl font-black text-white mb-0.5 truncate">{animal.name}</h3>
                           <p className="text-xs font-bold text-slate-400 uppercase tracking-wider">{animal.species} • {animal.sex}</p>
-                          {/* Exibição da Auditoria de Criação */}
                           <p className="text-[10px] text-slate-500 mt-1 truncate">Registo: {animal.createdBy || "Sistema"}</p>
                           {animal.tag && <p className="text-[10px] font-bold text-purple-400 mt-1.5 bg-purple-500/10 w-fit px-2 py-0.5 rounded border border-purple-500/20">Tag: {animal.tag}</p>}
                         </div>
@@ -458,7 +509,6 @@ export function AnimalList() {
                             </div>
                             <div>
                               <span className="font-bold text-white block">{animal.name}</span>
-                              {/* Exibição da Auditoria de Criação na Tabela */}
                               <span className="text-[9px] text-slate-500 block truncate max-w-[150px]">Por: {animal.createdBy || "Sistema"}</span>
                             </div>
                           </div>
@@ -492,29 +542,45 @@ export function AnimalList() {
         </div>
       )}
 
-      {/* --- MODAIS GLOBAIS --- */}
+      {/* 👇 MODAL GLOBAL CORRIGIDO */}
       {requestModalOpen && requestActionData && (
         <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm animate-in fade-in duration-200">
           <motion.div initial={{opacity:0, scale:0.95}} animate={{opacity:1, scale:1}} className="w-full max-w-md bg-slate-900 border border-white/10 rounded-[2rem] shadow-2xl overflow-hidden flex flex-col">
-            <div className="p-6 md:p-8 text-center relative">
+            
+            {/* NOVO LAYOUT DO CONTEÚDO DO MODAL */}
+            <div className="p-6 md:p-8 text-center flex flex-col items-center">
+              
               {requestError && (
-                <div className="absolute top-4 left-4 right-4 bg-rose-500/10 border border-rose-500/20 rounded-xl p-3 flex items-center gap-2 text-rose-400 text-xs font-bold text-left animate-in slide-in-from-top-2">
-                  <AlertTriangle className="w-4 h-4 shrink-0" />
-                  {requestError}
+                <div className="w-full mb-6 bg-rose-500/10 border border-rose-500/20 rounded-xl p-4 flex items-start gap-3 text-rose-400 text-sm font-bold text-left animate-in slide-in-from-top-2">
+                  <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5" />
+                  <p className="leading-relaxed">{requestError}</p>
                 </div>
               )}
-              <div className={`w-16 h-16 rounded-full flex items-center justify-center mx-auto mb-4 border mt-4 ${requestActionData.action === 'Aprovada' ? 'bg-emerald-500/10 border-emerald-500/20' : 'bg-rose-500/10 border-rose-500/20'}`}>
+              
+              <div className={`w-16 h-16 rounded-full flex items-center justify-center mx-auto mb-5 border ${requestActionData.action === 'Aprovada' ? 'bg-emerald-500/10 border-emerald-500/20' : 'bg-rose-500/10 border-rose-500/20'}`}>
                 {requestActionData.action === 'Aprovada' ? <CheckCircle2 className="w-8 h-8 text-emerald-500" /> : <XCircle className="w-8 h-8 text-rose-500" />}
               </div>
-              <h2 className="text-2xl font-black text-white mb-2">{requestActionData.action === 'Aprovada' ? 'Aprovar Adoção?' : 'Rejeitar Solicitação?'}</h2>
-              <p className="text-sm text-slate-400">{requestActionData.action === 'Aprovada' ? `Tem a certeza que deseja aprovar a adoção para ${requestActionData.adopterName}? O status do animal será alterado para Adotado automaticamente.` : `Tem a certeza que deseja rejeitar esta solicitação de ${requestActionData.adopterName}?`}</p>
+              
+              <h2 className="text-2xl font-black text-white mb-3">
+                {requestActionData.action === 'Aprovada' ? 'Aprovar Adoção?' : 'Rejeitar Solicitação?'}
+              </h2>
+              
+              <p className="text-sm text-slate-400 leading-relaxed">
+                {requestActionData.action === 'Aprovada' 
+                  ? `Tem a certeza que deseja aprovar a adoção para ${requestActionData.adopterName}? Um e-mail será enviado automaticamente com as instruções.` 
+                  : `Tem a certeza que deseja rejeitar esta solicitação de ${requestActionData.adopterName}? Um e-mail será enviado comunicando a decisão.`}
+              </p>
             </div>
+
             <div className="p-5 border-t border-white/5 flex justify-center gap-3 bg-slate-950/50">
-              <button onClick={() => setRequestModalOpen(false)} disabled={isProcessingRequest} className="flex-1 px-6 py-3 font-bold text-slate-300 hover:text-white bg-white/5 hover:bg-white/10 rounded-xl transition-colors disabled:opacity-50">Cancelar</button>
+              <button onClick={() => setRequestModalOpen(false)} disabled={isProcessingRequest} className="flex-1 px-6 py-3 font-bold text-slate-300 hover:text-white bg-white/5 hover:bg-white/10 rounded-xl transition-colors disabled:opacity-50">
+                Cancelar
+              </button>
               <button onClick={confirmRequestAction} disabled={isProcessingRequest} className={`flex-1 px-6 py-3 text-white font-bold rounded-xl shadow-lg transition-all active:scale-95 flex justify-center items-center gap-2 disabled:opacity-50 ${requestActionData.action === 'Aprovada' ? 'bg-emerald-600 hover:bg-emerald-500 shadow-emerald-600/20' : 'bg-rose-600 hover:bg-rose-500 shadow-rose-600/20'}`}>
                 {isProcessingRequest ? <><Loader2 className="w-4 h-4 animate-spin" /> A processar...</> : <>{requestActionData.action === 'Aprovada' ? <CheckCircle2 className="w-4 h-4" /> : <XCircle className="w-4 h-4" />}{requestActionData.action === 'Aprovada' ? 'Sim, Aprovar' : 'Sim, Rejeitar'}</>}
               </button>
             </div>
+
           </motion.div>
         </div>
       )}

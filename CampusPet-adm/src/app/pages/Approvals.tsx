@@ -3,7 +3,7 @@ import { GlassCard } from "../components/GlassCard";
 import { 
   Check, X, Loader2, User, Clock, ArrowRight, 
   FileText, Scale, Activity, MapPin, AlertTriangle, 
-  CheckCircle2, XCircle, Map, PawPrint 
+  CheckCircle2, XCircle, Map, PawPrint, Edit3 
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { collection, doc, updateDoc, deleteDoc, onSnapshot, query, where, addDoc } from "firebase/firestore";
@@ -62,6 +62,19 @@ interface PendingEmergency {
   position: [number, number] | null;
 }
 
+// 👇 NOVA INTERFACE PARA A EDIÇÃO DE PERFIL COMPLETO
+interface PendingProfileEdit {
+  id: string;
+  type: string;
+  animalId: string;
+  animalName: string;
+  requestedBy: string;
+  requestedAt: string;
+  status: string;
+  newData: any;
+  oldData: any;
+}
+
 export function Approvals() {
   const [loading, setLoading] = useState(true);
   
@@ -70,12 +83,13 @@ export function Approvals() {
   const [newPoints, setNewPoints] = useState<PendingPoint[]>([]);
   const [newAnimals, setNewAnimals] = useState<PendingNewAnimal[]>([]);
   const [emergencies, setEmergencies] = useState<PendingEmergency[]>([]);
+  const [profileEdits, setProfileEdits] = useState<PendingProfileEdit[]>([]); // 👇 NOVA FILA
 
   // Estados do Modal do Sistema
   const [approvalModalOpen, setApprovalModalOpen] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
   const [activeAction, setActiveAction] = useState<{
-    category: "animal_edicao" | "novo_ponto" | "novo_animal" | "emergencia";
+    category: "animal_edicao" | "novo_ponto" | "novo_animal" | "emergencia" | "edicao_perfil"; // 👇 NOVA CATEGORIA
     data: any;
     status: "Aprovado" | "Rejeitado" | "Resolvido";
   } | null>(null);
@@ -93,7 +107,7 @@ export function Approvals() {
     const qPontos = query(
       collection(db, "aprovacoes"), 
       where("status", "==", "Pendente"),
-      where("type", "==", "NOVO_PONTO") // <-- CORREÇÃO: Filtra apenas pontos!
+      where("type", "==", "NOVO_PONTO")
     );
     const unsubPoints = onSnapshot(qPontos, (snap) => {
       setNewPoints(snap.docs.map(doc => ({ id: doc.id, ...doc.data() })) as PendingPoint[]);
@@ -103,7 +117,7 @@ export function Approvals() {
     const qNovosAnimais = query(
       collection(db, "aprovacoes"), 
       where("status", "==", "Pendente"),
-      where("type", "==", "CADASTRAR_ANIMAL") // <-- CORREÇÃO: Filtra apenas os animais na sala de espera!
+      where("type", "==", "CADASTRAR_ANIMAL")
     );
     const unsubNovosAnimais = onSnapshot(qNovosAnimais, (snap) => {
       setNewAnimals(snap.docs.map(doc => ({ id: doc.id, ...doc.data() })) as PendingNewAnimal[]);
@@ -113,6 +127,16 @@ export function Approvals() {
     const qEmergencias = query(collection(db, "denuncias"), where("status", "==", "Pendente"));
     const unsubEmergencies = onSnapshot(qEmergencias, (snap) => {
       setEmergencies(snap.docs.map(doc => ({ id: doc.id, ...doc.data() })) as PendingEmergency[]);
+    });
+
+    // 👇 Fila E: APENAS Edição Completa de Perfil (Vindo do AnimalProfile.tsx)
+    const qEdicaoPerfil = query(
+      collection(db, "aprovacoes"), 
+      where("status", "==", "Pendente"),
+      where("type", "==", "EDITAR_ANIMAL")
+    );
+    const unsubEdicaoPerfil = onSnapshot(qEdicaoPerfil, (snap) => {
+      setProfileEdits(snap.docs.map(doc => ({ id: doc.id, ...doc.data() })) as PendingProfileEdit[]);
       setLoading(false);
     });
 
@@ -121,11 +145,12 @@ export function Approvals() {
       unsubPoints();
       unsubNovosAnimais();
       unsubEmergencies();
+      unsubEdicaoPerfil(); // 👇 Limpa o listener
     };
   }, []);
 
   // 2. Preparar Ação (Abre o Modal)
-  const handleTriggerAction = (category: "animal_edicao" | "novo_ponto" | "novo_animal" | "emergencia", data: any, status: "Aprovado" | "Rejeitado" | "Resolvido") => {
+  const handleTriggerAction = (category: "animal_edicao" | "novo_ponto" | "novo_animal" | "emergencia" | "edicao_perfil", data: any, status: "Aprovado" | "Rejeitado" | "Resolvido") => {
     setActiveAction({ category, data, status });
     setApprovalModalOpen(true);
   };
@@ -138,7 +163,7 @@ export function Approvals() {
     const { category, data, status } = activeAction;
 
     try {
-      // Caso 1: Edição de Ficha Existente
+      // Caso 1: Edição de Ficha Existente (pendencias antigas)
       if (category === "animal_edicao") {
         if (status === "Aprovado") {
           const animalRef = doc(db, "animais", data.animalId);
@@ -166,7 +191,7 @@ export function Approvals() {
         }
         await updateDoc(doc(db, "aprovacoes", data.id), { status: status });
 
-      // Caso 3: Novo Animal na Sala de Espera (Aprova o Chico!)
+      // Caso 3: Novo Animal na Sala de Espera
       } else if (category === "novo_animal") {
         if (status === "Aprovado") {
           await addDoc(collection(db, "animais"), {
@@ -180,6 +205,15 @@ export function Approvals() {
       // Caso 4: Emergência do Campo
       } else if (category === "emergencia") {
         await updateDoc(doc(db, "denuncias", data.id), { status: "Resolvido" });
+
+      // 👇 Caso 5: Edição Completa de Perfil (NOVO)
+      } else if (category === "edicao_perfil") {
+        if (status === "Aprovado") {
+          // Atualiza o documento principal do animal com os novos dados propostos
+          await updateDoc(doc(db, "animais", data.animalId), data.newData);
+        }
+        // Atualiza a aprovação para Aprovada ou Rejeitada
+        await updateDoc(doc(db, "aprovacoes", data.id), { status: status });
       }
 
       setApprovalModalOpen(false);
@@ -191,7 +225,27 @@ export function Approvals() {
     }
   };
 
-  const totalPendencias = animalChanges.length + newPoints.length + newAnimals.length + emergencies.length;
+  // 👇 Função auxiliar para comparar alterações no perfil
+  const getChangedFields = (oldData: any, newData: any) => {
+    const changes: { key: string, old: string, new: string }[] = [];
+    const fieldsToWatch = ['name', 'species', 'sex', 'ageGroup', 'status', 'description', 'coat', 'location'];
+    const fieldLabels: Record<string, string> = {
+      name: 'Nome', species: 'Espécie', sex: 'Sexo', ageGroup: 'Fase', status: 'Status', description: 'Descrição', coat: 'Pelagem', location: 'Localização'
+    };
+
+    fieldsToWatch.forEach(field => {
+      if (newData[field] !== undefined && oldData[field] !== newData[field]) {
+        changes.push({
+          key: fieldLabels[field] || field,
+          old: oldData[field] || 'Vazio',
+          new: newData[field] || 'Vazio'
+        });
+      }
+    });
+    return changes;
+  };
+
+  const totalPendencias = animalChanges.length + newPoints.length + newAnimals.length + emergencies.length + profileEdits.length;
 
   return (
     <div className="space-y-8 animate-in fade-in duration-300">
@@ -234,7 +288,7 @@ export function Approvals() {
             </div>
           )}
 
-          {/* SEÇÃO 2: MAPEAMENTO DE PONTOS FÍSICOS (SÓ VAI ENTRAR PONTO AQUI!) */}
+          {/* SEÇÃO 2: MAPEAMENTO DE PONTOS FÍSICOS */}
           {newPoints.length > 0 && (
             <div className="space-y-4">
               <h2 className="text-sm font-black text-blue-400 flex items-center gap-2 uppercase tracking-widest border-b border-blue-500/20 pb-2">
@@ -264,7 +318,7 @@ export function Approvals() {
             </div>
           )}
 
-          {/* SEÇÃO 3: REVISÃO DE CADASTRO DE ANIMAIS (O CHICO VAI APARECER AQUI AGORA!) */}
+          {/* SEÇÃO 3: REVISÃO DE CADASTRO DE ANIMAIS */}
           {newAnimals.length > 0 && (
             <div className="space-y-4">
               <h2 className="text-sm font-black text-amber-400 flex items-center gap-2 uppercase tracking-widest border-b border-amber-500/20 pb-2">
@@ -305,7 +359,61 @@ export function Approvals() {
             </div>
           )}
 
-          {/* SEÇÃO 4: EDIÇÕES E REVISÕES DE FICHAS COMPLEMENTARES */}
+          {/* 👇 NOVA SEÇÃO 4: EDIÇÃO DE PERFIL COMPLETO (Do Voluntário) */}
+          {profileEdits.length > 0 && (
+            <div className="space-y-4">
+              <h2 className="text-sm font-black text-purple-400 flex items-center gap-2 uppercase tracking-widest border-b border-purple-500/20 pb-2">
+                <Edit3 className="w-4 h-4" /> Edições de Perfil ({profileEdits.length})
+              </h2>
+              {profileEdits.map((req) => {
+                const changes = getChangedFields(req.oldData, req.newData);
+                
+                return (
+                  <GlassCard key={req.id}>
+                    <div className="p-6 space-y-4">
+                      <div className="flex items-center justify-between border-b border-white/5 pb-3">
+                        <div>
+                          <p className="text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1">Animal Alvo</p>
+                          <h3 className="text-xl font-bold text-white">{req.animalName}</h3>
+                        </div>
+                        <div className="text-right">
+                          <p className="text-[10px] font-bold text-slate-500 uppercase mb-1 flex items-center justify-end gap-1"><User className="w-3 h-3"/> Por: {req.requestedBy}</p>
+                          <p className="text-xs text-slate-400 flex items-center justify-end gap-1"><Clock className="w-3 h-3"/> {new Date(req.requestedAt).toLocaleDateString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</p>
+                        </div>
+                      </div>
+
+                      <div className="mb-4">
+                        <p className="text-[10px] font-black text-slate-500 uppercase tracking-widest mb-3">Alterações Solicitadas</p>
+                        {changes.length === 0 ? (
+                          <p className="text-sm text-slate-400 italic">Nenhuma alteração detectada nos campos principais.</p>
+                        ) : (
+                          <div className="space-y-2">
+                            {changes.map((change, i) => (
+                              <div key={i} className="flex flex-col gap-1.5 p-3 bg-slate-900/50 border border-white/5 rounded-lg">
+                                <p className="text-[10px] font-bold text-blue-400 uppercase tracking-wider">{change.key}</p>
+                                <div className="flex items-center gap-3 text-sm">
+                                  <span className="text-slate-400 line-through truncate max-w-[120px]" title={change.old}>{change.old}</span>
+                                  <ArrowRight className="w-4 h-4 text-slate-600 shrink-0" />
+                                  <span className="text-emerald-400 font-bold truncate flex-1" title={change.new}>{change.new}</span>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="flex gap-3 pt-2">
+                        <button onClick={() => handleTriggerAction("edicao_perfil", req, "Aprovado")} className="flex-1 py-3 bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/20 text-emerald-400 font-bold rounded-xl text-xs flex items-center justify-center gap-2"><Check className="w-4 h-4" /> Aprovar Alterações</button>
+                        <button onClick={() => handleTriggerAction("edicao_perfil", req, "Rejeitado")} className="flex-1 py-3 bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/20 text-rose-400 font-bold rounded-xl text-xs flex items-center justify-center gap-2"><X className="w-4 h-4" /> Rejeitar</button>
+                      </div>
+                    </div>
+                  </GlassCard>
+                );
+              })}
+            </div>
+          )}
+
+          {/* SEÇÃO 5: ALTERAÇÕES PONTUAIS (O antigo) */}
           {animalChanges.length > 0 && (
             <div className="space-y-4">
               <h2 className="text-sm font-black text-slate-400 flex items-center gap-2 uppercase tracking-widest border-b border-white/10 pb-2">

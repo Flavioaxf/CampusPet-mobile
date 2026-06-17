@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { GlassCard } from "../components/GlassCard";
-import { Plus, Search, Trash2, Edit2, Loader2, X, DollarSign, Receipt, Tag, Calendar, Download, Hand, Cpu } from "lucide-react";
+import { Plus, Search, Trash2, Edit2, Loader2, X, DollarSign, Receipt, Tag, Calendar, Download, Hand, Cpu, PawPrint } from "lucide-react";
 import { motion } from "motion/react";
 import { collection, getDocs, addDoc, deleteDoc, doc } from "firebase/firestore";
 import { db, auth } from "../../lib/firebase";
@@ -14,15 +14,17 @@ interface Expense {
   category: string;
   value: number;
   date: string;
-  user: string; // Vai receber o email do gestor logado
-  source: string; 
+  user: string;
+  source: string;
+  animalId?: string; // 👇 Identificador do animal (se houver)
+  animalName?: string; // 👇 Nome do animal para fácil leitura
 }
 
 export function Expenses() {
   const [expenses, setExpenses] = useState<Expense[]>([]);
+  const [animals, setAnimals] = useState<{id: string, name: string}[]>([]); // 👇 Estado para a lista de Animais
   const [searchQuery, setSearchQuery] = useState("");
   const [loading, setLoading] = useState(true);
-  
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
@@ -33,47 +35,72 @@ export function Expenses() {
     value: "",
     date: new Date().toISOString().split('T')[0],
     category: "Alimentação",
+    animalId: "" // 👇 Novo campo no formulário
   });
 
-  const fetchExpenses = async () => {
+  const fetchData = async () => {
     setLoading(true);
     try {
+      // 1. Busca as Despesas
       const snap = await getDocs(collection(db, 'despesas'));
       const loaded = snap.docs.map(doc => ({ id: doc.id, ...doc.data() })) as Expense[];
       loaded.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
       setExpenses(loaded);
+
+      // 2. Busca os Animais para popular o Select
+      const snapAnimais = await getDocs(collection(db, 'animais'));
+      const loadedAnimais = snapAnimais.docs.map(d => ({ id: d.id, name: d.data().name || "Sem nome" }));
+      loadedAnimais.sort((a, b) => a.name.localeCompare(b.name));
+      setAnimals(loadedAnimais);
+
     } catch (error) {
-      console.error("Erro ao buscar despesas:", error);
+      console.error("Erro ao buscar dados:", error);
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    fetchExpenses();
+    fetchData();
   }, []);
 
   const handleSaveExpense = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newExpense.value || Number(newExpense.value) <= 0) return;
 
-    // Captura quem está logado para auditoria
     const gestorLogado = auth.currentUser?.email || "Sistema";
-
     setIsSubmitting(true);
+
     try {
+      // Procura o nome do animal selecionado para guardar por extenso
+      const animalName = newExpense.animalId ? animals.find(a => a.id === newExpense.animalId)?.name : null;
+
+      // 1. Adiciona no Livro de Caixa Geral
       await addDoc(collection(db, 'despesas'), {
         description: newExpense.description,
         value: Number(newExpense.value),
         date: newExpense.date,
         category: newExpense.category,
-        user: gestorLogado, // Injeta o e-mail de quem registou
-        source: "Manual"
+        user: gestorLogado, 
+        source: "Manual",
+        animalId: newExpense.animalId || null,
+        animalName: animalName || null
       });
       
+      // 👇 2. SE UM ANIMAL FOI SELECIONADO, INJETA NO PRONTUÁRIO DELE!
+      if (newExpense.animalId) {
+        await addDoc(collection(db, 'animais', newExpense.animalId, 'despesas'), {
+          description: newExpense.description, // Útil para constar na ficha
+          category: newExpense.category,
+          value: Number(newExpense.value),
+          date: newExpense.date,
+          registeredBy: gestorLogado
+        });
+      }
+
       setIsModalOpen(false);
-      setNewExpense({ description: "", value: "", date: new Date().toISOString().split('T')[0], category: "Alimentação" });
-      fetchExpenses();
+      setNewExpense({ description: "", value: "", date: new Date().toISOString().split('T')[0], category: "Alimentação", animalId: "" });
+      fetchData();
     } catch (error) {
       console.error("Erro ao salvar:", error);
     } finally {
@@ -87,7 +114,7 @@ export function Expenses() {
       await deleteDoc(doc(db, 'despesas', expenseToDelete));
       setDeleteModalOpen(false);
       setExpenseToDelete(null);
-      fetchExpenses();
+      fetchData();
     } catch (error) {
       console.error("Erro ao excluir:", error);
     }
@@ -105,7 +132,7 @@ export function Expenses() {
     doc.text("Projeto Campus Pet - Gerado em " + new Date().toLocaleDateString('pt-BR'), 14, 28);
 
     const tableData = filteredExpenses.map(e => [
-      e.description, 
+      e.animalName ? `${e.description} (${e.animalName})` : e.description, 
       e.category, 
       `R$ ${e.value.toFixed(2).replace('.', ',')}`, 
       e.date.split('-').reverse().join('/'),
@@ -127,7 +154,8 @@ export function Expenses() {
 
   const filteredExpenses = expenses.filter(e => 
     e.description.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    e.category.toLowerCase().includes(searchQuery.toLowerCase())
+    e.category.toLowerCase().includes(searchQuery.toLowerCase()) ||
+    (e.animalName && e.animalName.toLowerCase().includes(searchQuery.toLowerCase()))
   );
 
   return (
@@ -151,7 +179,7 @@ export function Expenses() {
       <GlassCard>
         <div className="p-5 border-b border-white/5 flex items-center gap-4">
           <Search className="w-5 h-5 text-slate-400" />
-          <input type="text" placeholder="Buscar por descrição ou categoria..." value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} className="w-full bg-transparent border-none text-white text-sm font-medium focus:outline-none placeholder:text-slate-500" />
+          <input type="text" placeholder="Buscar por descrição, categoria ou animal..." value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} className="w-full bg-transparent border-none text-white text-sm font-medium focus:outline-none placeholder:text-slate-500" />
         </div>
         
         {loading ? (
@@ -176,7 +204,15 @@ export function Expenses() {
               <tbody>
                 {filteredExpenses.map((expense) => (
                   <tr key={expense.id} className="border-b border-white/5 hover:bg-white/5 transition-colors">
-                    <td className="px-6 py-4 font-bold text-white">{expense.description}</td>
+                    <td className="px-6 py-4">
+                      <span className="font-bold text-white block">{expense.description}</span>
+                      {/* 👇 Mostra o animal se estiver associado a um */}
+                      {expense.animalName && (
+                        <span className="text-[10px] text-blue-400 font-bold flex items-center gap-1 mt-1.5 bg-blue-500/10 w-fit px-2 py-0.5 rounded border border-blue-500/20">
+                          <PawPrint className="w-3 h-3" /> Associado a: {expense.animalName}
+                        </span>
+                      )}
+                    </td>
                     <td className="px-6 py-4">
                       <span className="px-3 py-1.5 rounded-lg bg-blue-500/10 border border-blue-500/20 text-blue-400 text-[10px] font-black uppercase tracking-widest">
                         {expense.category}
@@ -196,11 +232,9 @@ export function Expenses() {
                         </div>
                       )}
                     </td>
-
                     <td className="px-6 py-4 text-xs text-slate-500 font-mono truncate max-w-[120px]" title={expense.user}>
                       {expense.user || "Sistema"}
                     </td>
-
                     <td className="px-6 py-4">
                       <div className="flex items-center justify-end gap-2">
                         <button onClick={() => { setExpenseToDelete(expense.id); setDeleteModalOpen(true); }} className="p-2.5 bg-slate-800 hover:bg-rose-600/20 border border-white/5 hover:border-rose-500/30 rounded-lg text-slate-400 hover:text-rose-400 transition-colors">
@@ -237,11 +271,26 @@ export function Expenses() {
             
             <form onSubmit={handleSaveExpense}>
               <div className="p-6 md:p-8 space-y-6">
+                
+                {/* 👇 NOVO: CAMPO DE ANIMAL ASSOCIADO */}
+                <div className="space-y-2">
+                  <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest">Animal Associado (Opcional)</label>
+                  <div className="relative group">
+                    <PawPrint className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400 group-focus-within:text-blue-400 transition-colors pointer-events-none" />
+                    <select value={newExpense.animalId} onChange={(e) => setNewExpense({...newExpense, animalId: e.target.value})} className="w-full bg-slate-950/50 border border-white/10 rounded-xl pl-12 pr-10 py-3.5 text-white font-medium outline-none focus:border-blue-500 transition-all cursor-pointer appearance-none">
+                      <option value="">Nenhum (Despesa Geral / Abrigo)</option>
+                      {animals.map(a => (
+                        <option key={a.id} value={a.id}>{a.name}</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
                 <div className="space-y-2">
                   <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest">Descrição</label>
                   <div className="relative group">
                     <Receipt className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400 group-focus-within:text-rose-400 transition-colors" />
-                    <input required type="text" value={newExpense.description} onChange={(e) => setNewExpense({...newExpense, description: e.target.value})} className="w-full bg-slate-950/50 border border-white/10 rounded-xl pl-12 pr-4 py-3.5 text-white font-medium outline-none focus:border-rose-500 transition-all" placeholder="Ex: Compra de medicamentos" />
+                    <input required type="text" value={newExpense.description} onChange={(e) => setNewExpense({...newExpense, description: e.target.value})} className="w-full bg-slate-950/50 border border-white/10 rounded-xl pl-12 pr-4 py-3.5 text-white font-medium outline-none focus:border-rose-500 transition-all" placeholder="Ex: Compra de medicamentos, Cirurgia..." />
                   </div>
                 </div>
 
@@ -275,8 +324,8 @@ export function Expenses() {
                     </select>
                   </div>
                 </div>
-              </div>
 
+              </div>
               <div className="p-6 border-t border-white/5 flex justify-end gap-3 bg-slate-950/50">
                 <button type="button" onClick={() => setIsModalOpen(false)} className="px-6 py-3 font-bold text-slate-400 hover:text-white transition-colors">Cancelar</button>
                 <button type="submit" disabled={isSubmitting} className="px-8 py-3 bg-rose-600 hover:bg-rose-500 text-white font-bold rounded-xl flex items-center gap-2 transition-all disabled:opacity-50">
@@ -302,6 +351,7 @@ export function Expenses() {
           </motion.div>
         </div>
       )}
+
     </div>
   );
 }

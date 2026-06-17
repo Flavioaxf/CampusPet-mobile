@@ -1,7 +1,8 @@
 import { Filter, Heart, X, Sparkles, LayoutGrid, Dog, Cat, Loader2, ChevronDown, MapPin, CheckCircle2, Info, Calendar, Scissors } from 'lucide-react';
 import { useState, useEffect, useCallback } from 'react';
 import { createPortal } from 'react-dom';
-import { collection, getDocs, addDoc } from 'firebase/firestore';
+// 👇 AQUI: Adicionámos 'query' e 'where' para podermos filtrar a base de dados
+import { collection, getDocs, addDoc, query, where } from 'firebase/firestore';
 import { db } from '../../lib/firebase';
 
 interface Animal {
@@ -280,7 +281,10 @@ export function AdoptionSection() {
   useEffect(() => {
     const fetchAnimals = async () => {
       try {
-        const snap = await getDocs(collection(db, 'animais'));
+        // 👇 AQUI: A MÁGICA ACONTECE! Estamos a pedir todos os animais EXCETO os adotados
+        const qAnimais = query(collection(db, 'animais'), where('status', '!=', 'Adotado'));
+        const snap = await getDocs(qAnimais);
+        
         setAnimals(snap.empty ? mockAnimals : snap.docs.map(d => ({ id: d.id, ...d.data() }) as Animal));
       } catch {
         setAnimals(mockAnimals);
