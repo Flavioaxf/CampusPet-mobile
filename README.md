@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="image/logo.png" alt="CampusPet Logo" width="180" />
+<img src="image/logo.png" alt="CampusPet Logo" width="150" />
 
 <br/>
 
@@ -46,19 +46,38 @@ Digitalizar e centralizar todo o ecossistema de cuidado animal no campus univers
 
 ---
 
-## 📱 Tela Inicial
+## 📱 Telas do Sistema
 
 <div align="center">
 
-<br/>
+<h4>🌐 Portal Público</h4>
 
-<img src="image/portal.png" alt="Tela inicial do Portal Público do CampusPet" width="90%" style="border-radius: 12px; box-shadow: 0 8px 32px rgba(0,0,0,0.2);" />
+<img src="image/portal.png" alt="Tela inicial do Portal Público do CampusPet" width="720" />
 
-<br/>
-
-<sub>✨ Tela inicial do Portal Público do CampusPet — <i>Proteção Animal no Campus</i></sub>
+<sub>Landing page do Portal Público — vitrine de adoção, transparência e doações</sub>
 
 <br/><br/>
+
+<table>
+  <tr>
+    <td align="center"><h4>🔧 Painel do Gestor</h4></td>
+    <td align="center"><h4>📱 App do Voluntário</h4></td>
+  </tr>
+  <tr>
+    <td align="center">
+      <img src="image/gestor.png" alt="Dashboard do Painel Administrativo (Gestor)" width="520" />
+      <br/><br/>
+      <sub>Dashboard do Back-Office — visão geral financeira, população e ocorrências</sub>
+    </td>
+    <td align="center">
+      <img src="image/voluntario.png" alt="Tela inicial do App do Voluntário" width="200" />
+      <br/><br/>
+      <sub>App de campo PWA — ações rápidas, alertas e monitoramento</sub>
+    </td>
+  </tr>
+</table>
+
+<br/>
 
 </div>
 
@@ -172,7 +191,7 @@ O CampusPet é organizado em **8 domínios funcionais**, cobrindo 26 requisitos 
 
 ## 🛠️ Tecnologias Utilizadas
 
-<div align="left">
+<div align="center">
 
 | Categoria | Tecnologia |
 |:---------:|:----------:|
@@ -385,14 +404,16 @@ CampusPet-mobile/
 ├── 📄 README.md
 └── 🖼️ image/
     ├── logo.png
-    └── portal.png
+    ├── portal.png
+    ├── gestor.png
+    └── voluntario.png
 ```
 
 ---
 
 ## 👥 Perfis de Usuário
 
-<div align="left">
+<div align="center">
 
 | | Perfil | Acesso | Responsabilidades |
 |:-:|:------:|:------:|-------------------|
@@ -419,7 +440,7 @@ A documentação técnica completa do projeto está disponível nos seguintes ar
 
 ## 👨‍💻 Integrantes
 
-<div align="left">
+<div align="center">
 
 | | Nome | GitHub |
 |:-:|:----:|:------:|
