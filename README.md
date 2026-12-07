@@ -27,6 +27,13 @@
 
 </div>
 
+> [!WARNING]
+> **Versão arquivada, sem manutenção.** Este repositório guarda a versão do CampusPet desenvolvida para a disciplina de Programação para Dispositivos Móveis (UERN, 2026/1) e apresentada em trabalhos acadêmicos. O projeto não recebe mais atualizações nem está em uso.
+>
+> - Os serviços externos (Firebase e EmailJS) foram desativados. As chaves e os identificadores foram removidos do código e do histórico e aparecem como `REMOVIDO`, por isso os aplicativos não funcionam como estão.
+> - Há limitações conhecidas que não serão corrigidas aqui, como a senha provisória do cadastro de voluntários e a falta de regras de acesso do Firestore versionadas.
+> - O projeto continua no [CampusPet-next](https://github.com/Flavioaxf/CampusPet-next), com uma nova arquitetura.
+
 ---
 
 ## 📖 Sobre o Projeto
